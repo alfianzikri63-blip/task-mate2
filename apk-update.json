@@ -1,8 +1,8 @@
 {
   "released": true,
-  "versionName": "1.38.0",
-  "versionCode": 138000,
-  "downloadUrl": "https://github.com/alfianzikri63-blip/task-mate2/releases/download/v1.38.0/TaskMate.apk",
-  "notes": "TaskMate 1.38.0 sudah tersedia. Segera perbarui APK resmi untuk memakai versi terbaru.",
-  "mandatory": true
+  "versionName": "1.39.1",
+  "versionCode": 139001,
+  "downloadUrl": "https://github.com/alfianzikri63-blip/task-mate2/releases/download/v1.39.1/TaskMate.apk",
+  "mandatory": true,
+  "notes": "TaskMate 1.39.1 sudah tersedia. Segera perbarui APK resmi untuk memakai versi terbaru."
 }
