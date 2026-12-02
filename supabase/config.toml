@@ -1,0 +1,4 @@
+project_id = "taskmate"
+
+[functions.taskmate-accounts]
+verify_jwt = false
