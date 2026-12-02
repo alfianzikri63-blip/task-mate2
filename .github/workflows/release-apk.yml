@@ -6,7 +6,7 @@ on:
       source_zip:
         description: Source ZIP at repository root (blank uses current source)
         required: false
-        default: TM1380.zip
+        default: TM1390.zip
         type: string
 
 permissions:
@@ -127,7 +127,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A
+          git add -A -- . ":(exclude)TaskMate.apk" ":(exclude)www"
           if ! git diff --cached --quiet; then
             git commit -m "Import TaskMate ${APP_VERSION}"
             git push origin HEAD:main
@@ -156,7 +156,7 @@ jobs:
           const version = process.env.APP_VERSION;
           const nums = version.split('.').map(Number);
           const versionCode = nums[0]*100000 + nums[1]*1000 + nums[2];
-          const meta = JSON.parse(readFileSync('apk-update.json', 'utf8'));
+          const meta = {}; 
           meta.released = true;
           meta.versionName = version;
           meta.versionCode = versionCode;
