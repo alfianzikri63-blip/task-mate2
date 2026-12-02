@@ -1,4 +1,4 @@
-# TaskMate 1.39.1 Smart Retail Operations
+# TaskMate 1.39.2 Smart Retail Operations
 
 TaskMate memakai Capacitor Android 8 dan Supabase. Package ID Android `com.taskmate.reminder`. Pekerjaan utama tetap berada di modul tugas, shift, jadwal, Sadar Rak, Sisir Harga, Map Do It, dan galeri.
 

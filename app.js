@@ -1553,6 +1553,41 @@ function localDay(d=new Date()){
 }
 function cleanShiftDate(){return /^\d{4}-\d{2}-\d{2}$/.test(state.shiftDate)?state.shiftDate:localDay();}
 
+async function loadShiftCloud(){
+ if(state.mode!=='cloud'||!state.workspace)return;
+ const wid=state.workspace.id,day=cleanShiftDate(),uid=state.user?.id;
+ const current=()=>state.workspace?.id===wid&&state.user?.id===uid&&cleanShiftDate()===day;
+ const privateRoster=await state.db.from('shift_staff_seed').select('staff_key,full_name,short_name,month,racks,schedule').eq('workspace_id',wid);
+ if(!current())return;
+ if(!privateRoster.error){const people=privateRoster.data||[];IMPORTED={...window.TASKMATE_IMPORTED,month:people[0]?.month||'2026-11',staff:people.map(p=>({key:p.staff_key,name:p.full_name,short:p.short_name,racks:p.racks,schedule:p.schedule}))};}
+ else{state.privateRosterError=privateRoster.error.message;}
+ const [roster,logs,racks,checks,staffLinks,rackPhotos,mapPhotos,mapExtras,pointVersions,shiftAdmins,shiftPics]=await Promise.all([
+  state.db.from('shift_roster').select('*').eq('workspace_id',wid).eq('work_date',day).order('start_at'),
+  state.db.from('shift_logs').select('*').eq('workspace_id',wid).eq('work_date',day),
+  state.db.from('shift_rack_assignments').select('*').eq('workspace_id',wid).eq('is_active',true).order('rack_name'),
+  state.db.from('shift_rack_checks').select('*').eq('workspace_id',wid).eq('work_date',day),
+  state.db.from('shift_staff_links').select('staff_key,user_id').eq('workspace_id',wid),
+  state.db.from('shift_rack_photos').select('*').eq('workspace_id',wid).eq('work_date',day).order('created_at',{ascending:false}),
+  state.db.from('shift_map_photos').select('*').eq('workspace_id',wid).eq('work_date',day),
+  state.db.from('shift_map_photo_extras').select('*').eq('workspace_id',wid).eq('work_date',day),
+  state.db.from('shift_task_versions').select('*').eq('workspace_id',wid),
+  state.db.from('shift_shift_admins').select('*').eq('workspace_id',wid).eq('work_date',day),
+  state.db.from('shift_task_pics').select('*').eq('workspace_id',wid).eq('work_date',day)
+ ]);
+ if(roster.error||logs.error){state.shiftReady=false;state.shiftError='Gagal memuat data shift dari Supabase.';return;}
+ if(!current())return;
+ state.shiftRoster=roster.data||[];state.shiftLogs=logs.data||[];
+ state.rackAssignments=racks.data||[];state.rackChecks=checks.data||[];
+ state.rackPhotos=rackPhotos.data||[];state.mapPhotos=[...(mapPhotos.data||[]).map(p=>({...p,tm_is_extra:false})),...(mapExtras.data||[]).map(p=>({...p,tm_is_extra:true}))];
+ state.shiftAdmins=shiftAdmins.data||[];state.shiftPics=shiftPics.data||[];state.shiftPicError=shiftAdmins.error||shiftPics.error?'Pemasangan Admin Shift/PIC belum tersedia di Supabase.':'';
+ state.shiftTaskVersions=pointVersions.data||[];state.shiftTaskConfigError=pointVersions.error?'Gagal memuat konfigurasi poin shift.':'';
+ state.photoSetupError=rackPhotos.error||mapPhotos.error||mapExtras.error?'Modul foto rak / Map Do It belum siap di Supabase.':'';
+ state.staffLinks=staffLinks.data||[];state.staffLinkError=staffLinks.error?'Tabel pemetaan akun belum diaktifkan':'';
+ state.rackError=racks.error||checks.error?'Gagal memuat pengaturan rak.':'';
+ const ids=state.shiftLogs.map(l=>l.id);state.shiftProofs=[];
+ if(ids.length){const r=await state.db.from('shift_evidence').select('*').in('log_id',ids);if(!current())return;if(r.error){state.shiftReady=false;state.shiftError=r.error.message;return}state.shiftProofs=r.data||[]}
+ state.shiftReady=true;state.shiftError='';
+}
 function shiftLog(item,s=state.shiftNumber){return state.shiftLogs.find(x=>x.work_date===cleanShiftDate()&&x.shift_number===s&&x.item_key===item)}
 function shiftProofList(log){return log?state.shiftProofs.filter(x=>x.log_id===log.id):[]}
 function shiftScheduled(s=state.shiftNumber){return state.shiftRoster.filter(r=>r.shift_number===s&&r.work_date===cleanShiftDate())}
