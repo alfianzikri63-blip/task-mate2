@@ -252,21 +252,22 @@ async function loadAll(){
 }
 async function refreshCloud(resubscribe=false){
  if(state.mode!=='cloud'||!state.user||!state.workspace)return;
- const wid=state.workspace.id, db=state.db;
+ const wid=state.workspace.id, db=state.db, userId=state.user.id;
  const [m,t]=await Promise.all([
   db.from('workspace_members').select('workspace_id,user_id,role,status,joined_at').eq('workspace_id',wid),
   db.from('tasks').select('*').eq('workspace_id',wid).order('created_at',{ascending:false})
  ]);
  if(m.error)throw m.error;if(t.error)throw t.error;
- if(!(m.data||[]).some(x=>x.user_id===state.user.id&&x.status==='approved')){
+ if(state.user?.id!==userId||state.workspace?.id!==wid)return;
+ if(!(m.data||[]).some(x=>x.user_id===userId&&x.status==='approved')){
   await loadAll();return;
  }
- if(state.workspace?.id!==wid)return;
+ if(state.workspace?.id!==wid||state.user?.id!==userId)return;
  const members=m.data||[],tasks=t.data||[],ids=tasks.map(x=>x.id);
  const requests=[db.from('profiles').select('id,full_name').in('id',members.length?members.map(x=>x.user_id):[state.user.id])];
  if(ids.length){requests.push(db.from('task_checklists').select('*').in('task_id',ids));requests.push(db.from('task_evidence').select('*').in('task_id',ids))}
  const r=await Promise.all(requests);for(const v of r){if(v.error)throw v.error}
- if(state.workspace?.id!==wid)return;
+ if(state.workspace?.id!==wid||state.user?.id!==userId)return;
  state.members=members;state.tasks=tasks;state.profiles=r[0].data||[];state.checks=ids.length?(r[1].data||[]):[];state.evidence=ids.length?(r[2].data||[]):[];state.lastSync=new Date().toISOString();
  if(resubscribe)subscribe(wid);
  await loadShiftCloud();render();checkReminders();startPresenceTracking(wid);
@@ -316,11 +317,17 @@ function taskCard(t){
  return `<div class="task-card clickable" role="button" tabindex="0" data-action="detail" data-id="${esc(t.id)}"><div class="task-tick ${t.status==='done'?'done':''}">${t.status==='done'?'✓':'○'}</div><div class="task-body"><div class="task-title">${esc(t.title)}</div><div class="task-sub"><span>${overdue(t)?'🔴 Terlambat ':dueToday(t)?'🕒 Hari ini ':''}${esc(nice(t.due_at))}</span><i class="mini-dot"></i><span>${c.filter(x=>x.is_checked).length}/${c.length} checklist</span><i class="mini-dot"></i><span>📎 ${e.length}</span></div></div><div class="task-right"><div><span class="priority ${t.priority}">${priorityNames[t.priority]}</span><div class="progress-line"><b style="width:${p}%"></b></div></div><div class="small-avatar" title="${esc(n)}">${esc(initials(n))}</div></div></div>`;
 }
 function empty(icon,title,sub,button=''){return `<div class="empty"><div class="empty-icon">${icon}</div><h3>${esc(title)}</h3><p>${esc(sub)}</p>${button}</div>`}
+function tmOperationsPanel(){
+ const rows=shiftNumbers.map(n=>{const total=myShiftTotal(n),done=myShiftDoneCount(n);return {n,total,done,pct:total?Math.round(done*100/total):0}});
+ return `<section class="tm-ops panel"><div class="tm-ops-head"><div><small>OPERASIONAL · ${esc(cleanShiftDate())}</small><h2>Ringkasan shift</h2></div><span class="tm-net" role="status">${navigator.onLine?'Jaringan tersedia':'Offline'}</span></div><div class="tm-ops-grid">${rows.map(r=>`<div class="tm-ops-card"><strong>Shift ${r.n}</strong><b>${r.total?r.pct+'%':'—'}</b><progress max="100" value="${r.pct}" aria-label="Progres shift ${r.n}"></progress><small>${r.done}/${r.total} selesai · ${r.total-r.done} tersisa</small></div>`).join('')}</div><div class="tm-ops-actions"><button class="btn primary" data-action="tab" data-tab="shift">Checklist</button><button class="btn outline" data-action="tab" data-tab="reports">Laporan & foto</button></div></section>`;
+}
+window.addEventListener('online',()=>document.querySelectorAll('.tm-net').forEach(e=>e.textContent='Jaringan tersedia'));
+window.addEventListener('offline',()=>document.querySelectorAll('.tm-net').forEach(e=>e.textContent='Offline'));
 function dashboard(){
  const tasks=state.tasks,done=tasks.filter(t=>t.status==='done'),late=tasks.filter(overdue),active=tasks.filter(t=>t.status!=='done');
  const priorities=[...tasks].filter(t=>t.status!=='done').sort((a,b)=>Number(overdue(b))-Number(overdue(a)) || (a.due_at?+date(a.due_at):Infinity)-(b.due_at?+date(b.due_at):Infinity)).slice(0,5);
  const upcoming=tasks.filter(t=>t.status!=='done'&&(dueSoon(t)||overdue(t))).slice(0,4);
- return `${shiftDashboard()}<section class="welcome"><div><div class="tagline">WORK SMARTER, TOGETHER</div><h2>Halo, ${esc(currentUserName().split(' ')[0])}! 👋<br>Siap produktif hari ini?</h2><p>Pantau semua pekerjaan tim dan selesaikan tepat waktu.</p></div><button class="btn light" data-action="new-task">＋ Tambah tugas</button></section><section class="metrics">${metric('Total tugas',tasks.length,'▤','','Seluruh tugas tim')}${metric('Sedang berjalan',active.length,'↗','','Menunggu penyelesaian')}${metric('Selesai',done.length,'✓','green','Sudah dikonfirmasi')}${metric('Terlambat',late.length,'!','red','Perlu tindak lanjut')}</section><div class="split-layout"><section><div class="section-header"><div><h2>Prioritas pekerjaan</h2><p>Tugas yang perlu perhatian terlebih dahulu</p></div><button class="btn soft sm" data-action="tab" data-tab="tasks">Lihat semua →</button></div><div class="task-list">${priorities.length?priorities.map(taskCard).join(''):empty('🎉','Semua beres!','Tidak ada tugas aktif saat ini.','<button class="btn primary sm" data-action="new-task">Tambah tugas</button>')}</div></section><section><div class="section-header"><div><h2>Pengingat terdekat</h2><p>Deadline 24 jam ke depan & terlambat</p></div></div><div class="panel"><div class="activity">${upcoming.length?upcoming.map(t=>`<div class="activity-line"><div class="bubble">${overdue(t)?'⚠':'⏰'}</div><div><b>${esc(t.title)}</b><small>${overdue(t)?'Terlewat: ':'Batas waktu: '}${esc(niceTime(t.due_at))}</small></div></div>`).join(''):`<p class="small muted">Tidak ada pengingat mendesak. Good job!</p>`}</div><div style="height:1px;background:#f0f3f7;margin:17px 0"></div><h3>Ringkasan checklist</h3><p class="small muted">${state.checks.filter(x=>x.is_checked).length} dari ${state.checks.length} langkah pekerjaan telah dicentang.</p><div class="progress-line" style="width:100%;margin-top:12px;height:8px"><b style="width:${state.checks.length?Math.round(state.checks.filter(x=>x.is_checked).length/state.checks.length*100):0}%"></b></div></div></section></div>`;
+ return `${tmOperationsPanel()}${shiftDashboard()}<section class="welcome"><div><div class="tagline">WORK SMARTER, TOGETHER</div><h2>Halo, ${esc(currentUserName().split(' ')[0])}! 👋<br>Siap produktif hari ini?</h2><p>Pantau semua pekerjaan tim dan selesaikan tepat waktu.</p></div><button class="btn light" data-action="new-task">＋ Tambah tugas</button></section><section class="metrics">${metric('Total tugas',tasks.length,'▤','','Seluruh tugas tim')}${metric('Sedang berjalan',active.length,'↗','','Menunggu penyelesaian')}${metric('Selesai',done.length,'✓','green','Sudah dikonfirmasi')}${metric('Terlambat',late.length,'!','red','Perlu tindak lanjut')}</section><div class="split-layout"><section><div class="section-header"><div><h2>Prioritas pekerjaan</h2><p>Tugas yang perlu perhatian terlebih dahulu</p></div><button class="btn soft sm" data-action="tab" data-tab="tasks">Lihat semua →</button></div><div class="task-list">${priorities.length?priorities.map(taskCard).join(''):empty('🎉','Semua beres!','Tidak ada tugas aktif saat ini.','<button class="btn primary sm" data-action="new-task">Tambah tugas</button>')}</div></section><section><div class="section-header"><div><h2>Pengingat terdekat</h2><p>Deadline 24 jam ke depan & terlambat</p></div></div><div class="panel"><div class="activity">${upcoming.length?upcoming.map(t=>`<div class="activity-line"><div class="bubble">${overdue(t)?'⚠':'⏰'}</div><div><b>${esc(t.title)}</b><small>${overdue(t)?'Terlewat: ':'Batas waktu: '}${esc(niceTime(t.due_at))}</small></div></div>`).join(''):`<p class="small muted">Tidak ada pengingat mendesak. Good job!</p>`}</div><div style="height:1px;background:#f0f3f7;margin:17px 0"></div><h3>Ringkasan checklist</h3><p class="small muted">${state.checks.filter(x=>x.is_checked).length} dari ${state.checks.length} langkah pekerjaan telah dicentang.</p><div class="progress-line" style="width:100%;margin-top:12px;height:8px"><b style="width:${state.checks.length?Math.round(state.checks.filter(x=>x.is_checked).length/state.checks.length*100):0}%"></b></div></div></section></div>`;
 }
 function tasksPage(){
  const filtered=state.tasks.filter(t=>(state.filter==='all'||(state.filter==='mine'?t.assignee_id===state.user.id:state.filter==='late'?overdue(t):t.status===state.filter))&&(state.priority==='all'||t.priority===state.priority)&&(!state.search||(`${t.title} ${t.description} ${memberName(t.assignee_id)}`).toLowerCase().includes(state.search.toLowerCase())));
@@ -363,7 +370,7 @@ function photoReportPanel(){
  const checks=rows.filter(x=>x.kind==='shift').length;
  const tasks=rows.filter(x=>x.kind==='task').length;
  return `<section class="photo-report-panel" id="photo-report" aria-label="Laporan foto operasional">
-  <div class="photo-report-heading"><div><span class="photo-report-kicker">GALERI TERPUSAT V1.37</span><h2>📸 Semua Foto Pekerjaan</h2>
+  <div class="photo-report-heading"><div><span class="photo-report-kicker">GALERI TERPUSAT</span><h2>📸 Semua Foto Pekerjaan</h2>
     <p>${isAdmin()?'Admin dapat memantau foto seluruh petugas: tugas, shift, rak, dan Map Do It.':'Galeri menampilkan foto pekerjaan Anda yang diizinkan oleh Supabase.'} Foto tetap tersimpan dalam bucket privat.</p></div>
     <span class="photo-report-private">🔒 Cloud privat</span></div>
   <div class="photo-report-filters">
@@ -585,7 +592,7 @@ async function hydrateProofThumbs(){
    if(error)continue;
    record={url:data.signedUrl,exp:Date.now()+100000};signedThumbs.set(proof.object_path,record);
   }
-  if(el.isConnected){const img=document.createElement('img');img.src=record.url;img.alt='Bukti pekerjaan';el.replaceWith(img)}
+  if(el.isConnected){const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.src=record.url;img.alt='Bukti pekerjaan';el.replaceWith(img)}
  }
 }
 // v31 Foto Grid. Foto asli tetap di bucket privat; gambar grid dibuat sementara di HP.
@@ -886,7 +893,7 @@ function validateCameraTarget(kind,id){
  if(kind==='map'){
   if(!shiftScheduled().some(x=>x.user_id===id))throw new Error('Petugas tidak terjadwal pada shift.');
   if(state.mode==='cloud'&&!isAdmin()&&state.user?.id!==id)throw new Error('Hanya petugas bersangkutan yang boleh memfoto.');
-  const note=document.querySelector(`[data-map-note="${id}"]`)?.value.trim();
+  const note=activeCamera?.kind==='map'&&activeCamera.id===id?activeCamera.mapNote:document.querySelector(`[data-map-note="${id}"]`)?.value.trim();
   if(!note||note.length<2)throw new Error('Isi rak yang dikerjakan sebelum membuka kamera.');
  }
  if(kind==='shift'&&!shiftItemsFor(state.shiftNumber).some(x=>x[0]===id))throw new Error('Pekerjaan tidak termasuk dalam shift.');
@@ -895,7 +902,7 @@ async function openCamera(kind,id){
  validateCameraTarget(kind,id);
  if(activeCamera)closeCamera();
  const chosenShift=state.shiftNumber,chosenDate=cleanShiftDate();
- activeCamera={kind,id,shift:chosenShift,workDate:chosenDate,stream:null,photo:null,photos:[],capturedAt:null,crop:null,imageUrl:null,busy:false};
+ activeCamera={kind,id,mapNote:kind==='map'?document.querySelector(`[data-map-note="${id}"]`)?.value.trim():null,shift:chosenShift,workDate:chosenDate,stream:null,photo:null,photos:[],capturedAt:null,crop:null,imageUrl:null,busy:false};
  document.body.classList.add('tmcam-open');
  const overlay=document.createElement('section');overlay.id='taskmate-camera-layer';overlay.className='tmcam-layer';
  overlay.innerHTML=`<div class="tmcam-dialog" role="dialog" aria-modal="true" aria-label="Ambil bukti foto">
@@ -912,7 +919,8 @@ async function openCamera(kind,id){
   const button=e.target.closest('button[data-cam]');if(!button||!activeCamera?.kind)return;
   try{
    const action=button.dataset.cam;
-   if(action==='close'){if(activeCamera.photos.length&&!confirm('Ada foto yang belum disimpan. Buang semua foto antrean?'))return;closeCamera();}
+   if(activeCamera.busy)return;
+   if(action==='close'){if(tmCamCount()&&!confirm('Ada foto yang belum disimpan. Buang semua foto antrean?'))return;closeCamera();}
    else if(action==='snap')await snapshotCamera();
    else if(action==='again')await resetCamera();
    else if(action==='send')await submitCameraProof();
@@ -929,8 +937,9 @@ async function startCameraPreview(){
   cameraError('Kamera browser hanya aktif di HTTPS/localhost. File HTML dari folder Downloads biasanya tidak memiliki izin kamera. Buka aplikasi melalui hosting HTTPS untuk mengambil bukti.');return;
  }
  try{
-  activeCamera.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
-  if(!activeCamera){return}
+  const session=activeCamera;const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+  if(activeCamera!==session){stream.getTracks().forEach(t=>t.stop());return}
+  session.stream=stream;
   const video=document.getElementById('tmcam-video');
   if(!video){stopCameraStream();return}
   video.srcObject=activeCamera.stream;
@@ -1032,6 +1041,8 @@ async function resetCamera(){
 }
 async function submitCameraProof(){
  const ss=activeCamera;if(!ss||ss.busy||!tmCamCount(ss))return;
+ if(state.mode==='cloud'&&!navigator.onLine)throw Error('Offline. Foto tetap dalam antrean; coba kembali saat jaringan tersedia.');
+ validateCameraTarget(ss.kind,ss.id);
  if(ss.kind!=='task'&&(ss.shift!==state.shiftNumber||ss.workDate!==cleanShiftDate()))throw new Error('Jadwal shift berubah. Periksa ulang sebelum menyimpan foto.');
  ss.busy=true;const btn=document.querySelector('[data-cam="send"]');if(btn){btn.disabled=true;btn.textContent='Mengunggah foto…'}
  let added=0;
@@ -1201,7 +1212,7 @@ document.addEventListener('click',async e=>{
  else if(a==='switch-workspace'){if(window.TASKMATE_NATIVE_APP)await tmNativeClearReminders();localStorage.setItem('taskmate-current-workspace',id);state.modal=null;await loadAll()}
  }catch(err){showError(err)}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&activeCamera){if(activeCamera.photos.length&&!confirm('Buang foto yang belum disimpan?'))return;closeCamera();return}if(e.key==='Escape'&&state.modal)closeModal();if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-action="detail"],[data-action="open-proof"]')){e.preventDefault();e.target.click()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&activeCamera){if(activeCamera.busy)return;if(tmCamCount()&&!confirm('Buang foto yang belum disimpan?'))return;closeCamera();return}if(e.key==='Escape'&&state.modal)closeModal();if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-action="detail"],[data-action="open-proof"]')){e.preventDefault();e.target.click()}});
 document.addEventListener('input',e=>{if(e.target.id==='photo-report-search'){const q=e.target.value;state.photoReportSearch=q;const box=document.querySelector('.photo-report-grid');const all=state.photoReportItems;const match=photoReportFiltered();if(box){const permitted=new Set(match.map(x=>x.id));for(const node of box.querySelectorAll('.photo-report-card'))node.hidden=!permitted.has(node.dataset.photoId||'');}return}if(e.target.id==='task-search'){const pos=e.target.selectionStart;state.search=e.target.value;const matching=state.tasks.filter(t=>(state.filter==='all'||(state.filter==='mine'?t.assignee_id===state.user.id:state.filter==='late'?overdue(t):t.status===state.filter))&&(state.priority==='all'||t.priority===state.priority)&&(!state.search||(`${t.title} ${t.description} ${memberName(t.assignee_id)}`).toLowerCase().includes(state.search.toLowerCase())));$('#task-list').innerHTML=matching.length?matching.map(taskCard).join(''):empty('🔎','Tugas tidak ditemukan','Coba kata kunci lain.');}});
 document.addEventListener('change',async e=>{
  try{
@@ -2011,7 +2022,7 @@ async function uploadMapPhoto(userId,files,capturedAt=null){
  const scheduled=shiftScheduled().some(r=>r.user_id===userId);
  if(!scheduled)throw new Error('Karyawan tidak masuk shift yang dipilih.');
  if(!shiftCanCheck()||(state.mode!=='demo'&&!isAdmin()&&state.user?.id!==userId))throw new Error('Hanya petugas tersebut atau admin yang dapat mengirim foto.');
- const note=String(document.querySelector(`[data-map-note="${userId}"]`)?.value||'').trim().slice(0,100);
+ const note=String((activeCamera?.kind==='map'&&activeCamera.id===userId?activeCamera.mapNote:document.querySelector(`[data-map-note="${userId}"]`)?.value)||'').trim().slice(0,100);
  if(note.length<2)throw new Error('Isi kode/nama rak yang dikerjakan sebelum upload Map Do It.');
  
  const stamped=await watermarkedImage(f,{userName:currentUserName(),shiftNumber:state.shiftNumber,itemLabel:'Map Do It',areaLabel:`Rak ${note} • PIC ${memberName(userId)}`,now:capturedAt});

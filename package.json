@@ -1,8 +1,8 @@
 {
   "name": "taskmate-reminder-android",
-  "version": "1.37.1",
+  "version": "1.38.0",
   "private": true,
-  "description": "TaskMate v1.37.1: workflow release/update test; camera queue, gallery, icons and native reminders unchanged",
+  "description": "TaskMate operations overview and stability update",
   "scripts": {
     "android:prepare-web": "node scripts/prepare-web.mjs",
     "android:init": "npm run android:prepare-web && npx cap add android && npx cap sync android && node scripts/patch-native.mjs",
