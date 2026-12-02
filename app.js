@@ -11,10 +11,11 @@ const niceTime = v => v ? new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'
 const dayLabel = () => new Intl.DateTimeFormat('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date());
 const getIso = (days=0,h=18,m=0) => { const d=new Date(); d.setDate(d.getDate()+days);d.setHours(h,m,0,0);return d.toISOString(); };
 const dateLocal = v => {if(!v)return '';const d=date(v),pad=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;};
-const state={mode:'demo',db:null,user:{id:'demo-me',email:'demo@taskmate.local'},workspace:null,workspaces:[],joinRequests:[],members:[],profiles:[],tasks:[],checks:[],evidence:[],tab:(new URLSearchParams(location.search).get('tab')==='shift'?'shift':'home'),shiftDate:localDay(),shiftNumber:[1,2,3].includes(Number(new URLSearchParams(location.search).get('shift')))?Number(new URLSearchParams(location.search).get('shift')):1,shiftFilter:'all',shiftView:'mine',assignmentPanelsOpen:{},shiftRoster:[],shiftLogs:[],shiftAdmins:[],shiftPics:[],shiftTaskVersions:[],shiftTaskConfigError:'',showTaskManager:false,shiftProofs:[],rackAssignments:[],rackChecks:[],rackPhotos:[],mapPhotos:[],shiftReady:false,shiftError:'',rackError:'',staffLinks:[],staffLinkError:'',filter:'all',priority:'all',search:'',reportRange:'week',photoReportDate:localDay(),photoReportShift:'all',photoReportPic:'all',photoReportType:'all',photoReportSearch:'',photoReportItems:[],photoReportLoaded:false,photoReportBusy:false,photoReportError:'',photoReportWorkspaceId:null,modal:null,lastSync:null,realtime:null,presence:[],presenceReady:false,presenceError:'',reloading:false,reloadQueued:false,busy:false,authTab:'login',notice:''};
+const state={mode:'cloud',db:null,user:null,workspace:null,workspaces:[],joinRequests:[],members:[],profiles:[],tasks:[],checks:[],evidence:[],tab:(new URLSearchParams(location.search).get('tab')==='shift'?'shift':'home'),shiftDate:localDay(),shiftNumber:[1,2,3].includes(Number(new URLSearchParams(location.search).get('shift')))?Number(new URLSearchParams(location.search).get('shift')):1,shiftFilter:'all',shiftView:'mine',assignmentPanelsOpen:{},shiftRoster:[],shiftLogs:[],shiftAdmins:[],shiftPics:[],shiftTaskVersions:[],shiftTaskConfigError:'',showTaskManager:false,shiftProofs:[],rackAssignments:[],rackChecks:[],rackPhotos:[],mapPhotos:[],shiftReady:false,shiftError:'',rackError:'',staffLinks:[],staffLinkError:'',filter:'all',priority:'all',search:'',reportRange:'week',photoReportDate:localDay(),photoReportShift:'all',photoReportPic:'all',photoReportType:'all',photoReportSearch:'',photoReportItems:[],photoReportLoaded:false,photoReportBusy:false,photoReportError:'',photoReportWorkspaceId:null,modal:null,lastSync:null,realtime:null,presence:[],presenceReady:false,presenceError:'',reloading:false,reloadQueued:false,busy:false,authTab:'login',notice:''};
 let toastTimer, reloadTimer;
 let presenceTimer=null, presenceContext='', presenceBusy=false;
-const signedThumbs = new Map();
+const thumbCache = new Map();
+let thumbObserver=null, previewUrl=null;
 const tmInnerScrollMemory=new Map();
 const priorityNames={high:'Tinggi',normal:'Sedang',low:'Rendah'}, statusNames={todo:'Belum mulai',doing:'Dikerjakan',done:'Selesai'};
 const icons={
@@ -41,14 +42,15 @@ function tmPocketGlyph(kind){
  };
  return `<svg class="tm-pocket-illustration" viewBox="0 0 36 36" width="36" height="36" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">${a[kind]||a.tasks}</svg>`;
 }
-const tabs=[['home','Dashboard'],['shift','Checklist Shift'],['tasks','Tugas'],['reports','Laporan'],['team','Tim'],['settings','Pengaturan']];
+const tabs=[['home','Dashboard'],['shift','Checklist Shift'],['tasks','Tugas'],['reports','Laporan'],['team','Karyawan'],['settings','Pengaturan']];
 
 // v13: hanya preferensi tampilan lokal berdasarkan akun login di perangkat ini.
 // Tidak disimpan ke Supabase dan tidak pernah ikut dalam data tim.
 const PERSONAL_THEMES=[
+ {id:'retail-dark',name:'TaskMate Gelap',subtitle:'Biru TaskMate · mode gelap',bg:'#101b30',card:'#172641',accent:'#78adff',dark:true},
  {id:'pocket',name:'Pocket Wallet',subtitle:'Kartu dompet kompak · ilustrasi kiri · isi pastel',bg:'#302e2d',card:'#4a4441',accent:'#ffd39b',dark:true},
  {id:'pop',name:'Pop Folder',subtitle:'Kartu folder · garis hitam · kuning cerah',bg:'#fff8e6',card:'#fffdf9',accent:'#ffcf23',dark:false},
- {id:'classic',name:'TaskMate Original',subtitle:'Tampilan awal yang familiar',bg:'#f5f7fb',card:'#ffffff',accent:'#356ef4',dark:false},
+ {id:'classic',name:'TaskMate Terang',subtitle:'Biru TaskMate · mode terang',bg:'#f5f7fb',card:'#ffffff',accent:'#356ef4',dark:false},
  {id:'wallet',name:'Midnight Wallet',subtitle:'Gelap · gradasi ungu & neon',bg:'#151629',card:'#282941',accent:'#a780ff',dark:true},
  {id:'trantor',name:'Trantor Mint',subtitle:'Putih · hitam · mint segar',bg:'#f0f4f2',card:'#ffffff',accent:'#22beb2',dark:false},
  {id:'social',name:'Social Coral',subtitle:'Navy · putih · coral',bg:'#f5f5fc',card:'#ffffff',accent:'#fb6987',dark:false},
@@ -68,7 +70,7 @@ function personalTheme(){
 function personalShapeKey(){return 'taskmate-personal-shape-v1:'+String(state.user?.id||'guest')}
 function personalShape(){
  try{const choice=localStorage.getItem(personalShapeKey());if(choice==='neo'||choice==='soft')return choice}catch{}
- return personalTheme()==='classic'||personalTheme()==='pocket'?'soft':'neo';
+ return ['classic','retail-dark','pocket'].includes(personalTheme())?'soft':'neo';
 }
 function applyPersonalTheme(){
  const id=personalTheme(),theme=PERSONAL_THEMES.find(x=>x.id===id)||PERSONAL_THEMES[0];
@@ -116,7 +118,7 @@ function overdue(t){return t.status!=='done' && !!t.due_at && new Date(t.due_at)
 function dueToday(t){if(!t.due_at)return false;return new Date(t.due_at).toDateString()===new Date().toDateString()}
 function dueSoon(t){return t.status!=='done' && !!t.due_at && new Date(t.due_at).getTime()<=Date.now()+24*3600e3 && new Date(t.due_at).getTime()>Date.now()}
 function isAdmin(){return state.mode==='demo' || !!state.members.find(m=>m.user_id===state.user?.id && m.role==='admin' && m.status==='approved')}
-function canDelete(t){return state.mode==='demo'||t.created_by===state.user.id||isAdmin()}
+function canDelete(){return isAdmin()}
 // Status online menunjukkan aktivitas aplikasi selama sekitar 2 menit terakhir; bukan status koneksi internet HP.
 const TM_ONLINE_WINDOW_MS=120000;
 function presenceIsOnline(userId){
@@ -195,63 +197,95 @@ function startPresenceTracking(wid){
  presenceTimer=setInterval(()=>{if(!document.hidden)refreshPresence(true);},40000);
  if(!document.hidden)refreshPresence(true);
 }
-function setDemo(){
- const cached=localStorage.getItem('taskmate-demo-v1');let data;
- if(cached){try{data=JSON.parse(cached)}catch{}}
- if(!data){
-  const workspace={id:'demo-team',name:'Tim Operasional',invite_code:'DEMO1234',created_by:'demo-me'};
-  const profiles=[{id:'demo-me',full_name:'Anda (Admin)'},{id:'demo-dina',full_name:'Dina Putri'},{id:'demo-rizky',full_name:'Rizky Pratama'}];
-  const members=profiles.map((p,i)=>({workspace_id:workspace.id,user_id:p.id,role:i===0?'admin':'member'}));
-  const mk=(id,title,assignee_id,delta,status,priority='normal',description='',required=false)=>({id,workspace_id:workspace.id,title,assignee_id,due_at:getIso(delta),status,priority,category:'Operasional',description,evidence_required:required,created_by:'demo-me',created_at:getIso(-2),updated_at:getIso(-1),completed_at:status==='done'?getIso(-1):null});
-  const tasks=[mk('task-a','Pemeriksaan kondisi area kerja','demo-me',0,'doing','high','Periksa kebersihan area dan lampirkan foto hasil pemeriksaan.',true),mk('task-b','Kirim laporan shift harian','demo-dina',0,'todo','normal','Rekap aktivitas shift dan pastikan seluruh kolom report terisi.'),mk('task-c','Cek inventaris dan stok barang','demo-rizky',1,'todo','low','Hitung stok barang dan cocokkan dengan data inventaris.'),mk('task-d','Serahkan rekap pekerjaan mingguan','demo-me',-1,'done','normal','Laporan telah dikirim kepada supervisor.')];
-  const checks=[{id:'check-a1',task_id:'task-a',title:'Pemeriksaan area depan',position:1,is_checked:true,checked_by:'demo-me',checked_at:getIso(0)},{id:'check-a2',task_id:'task-a',title:'Pemeriksaan area belakang',position:2,is_checked:false},{id:'check-a3',task_id:'task-a',title:'Upload foto dokumentasi',position:3,is_checked:false},{id:'check-b1',task_id:'task-b',title:'Isi form report',position:1,is_checked:false},{id:'check-b2',task_id:'task-b',title:'Konfirmasi ke atasan',position:2,is_checked:false},{id:'check-d1',task_id:'task-d',title:'Kirim laporan',position:1,is_checked:true}];
-  data={workspace,profiles,members,tasks,checks,evidence:[]};
- }
- state.workspace=data.workspace;state.workspaces=[data.workspace];state.profiles=data.profiles;state.members=data.members.map(m=>({...m,status:m.status||'approved'}));state.tasks=data.tasks;state.checks=data.checks;state.evidence=data.evidence;loadShiftDemo();seedDemoNovember();state.lastSync=new Date().toISOString();
-}
-function persistDemo(){if(state.mode!=='demo')return;try{localStorage.setItem('taskmate-demo-v1',JSON.stringify({workspace:state.workspace,profiles:state.profiles,members:state.members,tasks:state.tasks,checks:state.checks,evidence:state.evidence}));persistShiftDemo();}catch(e){showError('Penyimpanan demo penuh. Kurangi jumlah file bukti.')}}
+
+
+const AUTH_STORAGE_KEY='taskmate-retail-auth';
 const config=()=>{
- const saved=JSON.parse(localStorage.getItem('taskmate-cloud-config')||'null')||{};
- const file=window.TASKMATE_CONFIG||{};
- return {url:(file.supabaseUrl||saved.url||'').trim(),key:(file.supabaseAnonKey||saved.key||'').trim()};
+ const file=window.TASKMATE_CONFIG;
+ return {url:file.supabaseUrl,key:file.supabaseAnonKey};
 };
+function cachedSessionOwner(){
+ try{
+  const saved=JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY)||'null');
+  if(typeof saved?.refresh_token==='string'&&typeof saved?.user?.id==='string')return {id:saved.user.id};
+ }catch{}
+ return null;
+}
 async function start(){
+ resetUserData();
  const c=config();
- if(c.url&&c.key){
-  if(!window.supabase){document.querySelector('#app').innerHTML='<div class="boot"><h2>Koneksi diperlukan</h2><p>Supabase belum termuat. Periksa internet, lalu muat ulang.</p></div>';return;}
-  try{state.db=window.supabase.createClient(c.url,c.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});state.mode='cloud';const {data,error}=await state.db.auth.getSession();if(error)throw error;state.user=data.session?.user||null;
-   state.db.auth.onAuthStateChange((event,session)=>{if(event==='INITIAL_SESSION')return;state.user=session?.user||null;if(event==='SIGNED_IN'||event==='SIGNED_OUT'){state.shiftView='mine';setTimeout(()=>loadAll().catch(showError),0)}});
-   if(state.user)await loadAll();else render();
-  }catch(e){document.querySelector('#app').innerHTML='<div class="boot"><h2>Supabase gagal terhubung</h2><p>Periksa internet dan konfigurasi aplikasi.</p></div>';console.error(e);return;}
- }else{state.mode='demo';setDemo();render()}
- if('serviceWorker' in navigator && location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
- setInterval(checkReminders,60000);
- document.addEventListener('visibilitychange',()=>{
-  if(document.hidden)return;
-  if(state.mode==='cloud'&&state.user&&state.workspace)refreshPresence(true);
-  checkReminders();
-  if(state.mode==='cloud'&&state.user&&navigator.onLine&&(!state.lastSync||Date.now()-new Date(state.lastSync).getTime()>60000))syncNow();
+ if(!window.supabase){$('#app').textContent='Komponen login gagal dimuat.';return}
+ state.db=window.supabase.createClient(c.url,c.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:AUTH_STORAGE_KEY}});
+ const savedOwner=cachedSessionOwner();
+ const result=navigator.onLine?await state.db.auth.getSession():null;
+ state.user=result?.data.session?.user||((!navigator.onLine||result?.error&&retryable(result.error))?savedOwner:null);
+ if(state.user){try{await loadAll()}catch(e){render();showError(e)}}else{render();if(result?.error)showError(result.error);}
+ state.db.auth.onAuthStateChange((event,session)=>{
+  if(event!=='SIGNED_OUT')return;
+  setTimeout(()=>{if(!session&&state.user){resetUserData();state.user=null;render()}},0);
  });
- window.addEventListener('online',()=>{if(state.mode==='cloud'&&state.user){refreshPresence(true);syncNow()}});
+ if(!window.TASKMATE_NATIVE_APP && 'serviceWorker' in navigator && location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
+ if(window.TASKMATE_NATIVE_APP&&'serviceWorker' in navigator)navigator.serviceWorker.getRegistrations().then(rs=>Promise.all(rs.map(r=>r.unregister()))).catch(()=>{});
+ setInterval(()=>{
+  checkReminders();
+  if(state.user&&navigator.onLine&&!document.hidden){
+   if(state.offlineSnapshot||queueItems.some(x=>x.status==='waiting'))syncNow(true);
+   else if(state.workspace)verifyAccount().then(ok=>{if(!ok)render()}).catch(()=>{});
+  }
+ },45000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.user&&navigator.onLine)syncNow(true)});
+ window.addEventListener('offline',repaintQueue);
+ window.addEventListener('online',()=>{repaintQueue();if(state.user)syncNow(true)});
+}
+async function verifyAccount(){
+ const owner=state.user?.id;
+ if(!owner)return false;
+ const {data,error}=await state.db.rpc('tm_account_gate');
+ if(state.user?.id!==owner)return false;
+ if(error)throw error;
+ if(!data?.active||data.mustChange){
+  resetUserData();state.gate=data;
+  await local.removeSnapshot(owner).catch(()=>{});
+  if(window.TASKMATE_NATIVE_APP)await tmNativeClearReminders();
+  return false;
+ }
+ state.gate=data;return true;
 }
 async function loadAll(){
- if(state.mode!=='cloud'){setDemo();render();return}
- if(!state.user){state.photoReportItems=[];state.photoReportLoaded=false;state.photoReportWorkspaceId=null;state.workspaces=[];state.joinRequests=[];state.workspace=null;state.tasks=[];state.shiftLogs=[];state.shiftRoster=[];state.shiftTaskVersions=[];state.shiftAdmins=[];state.shiftPics=[];state.shiftProofs=[];state.rackAssignments=[];state.rackChecks=[];state.rackPhotos=[];state.mapPhotos=[];state.staffLinks=[];unsubscribe();render();return}
- const [{data:list,error},{data:requests,error:requestError}]=await Promise.all([
-  state.db.from('workspace_members').select('workspace_id,role,status,workspaces(id,name,invite_code,created_by)').eq('user_id',state.user.id),
-  state.db.rpc('get_my_workspace_requests')
- ]);
- if(error)throw error;if(requestError)throw requestError;
- state.joinRequests=requests||[];
- state.workspaces=(list||[]).filter(x=>x.status==='approved').map(x=>x.workspaces).filter(Boolean);
- const preferred=localStorage.getItem('taskmate-current-workspace');
- state.workspace=state.workspaces.find(x=>x.id===preferred)||state.workspaces[0]||null;
- if(state.photoReportWorkspaceId!==state.workspace?.id){state.photoReportItems=[];state.photoReportLoaded=false;state.photoReportWorkspaceId=state.workspace?.id||null;}
- if(!state.workspace){state.members=[];state.tasks=[];state.checks=[];state.evidence=[];state.shiftLogs=[];state.shiftRoster=[];state.shiftTaskVersions=[];state.shiftAdmins=[];state.shiftPics=[];state.shiftProofs=[];state.rackAssignments=[];state.rackChecks=[];state.rackPhotos=[];state.mapPhotos=[];unsubscribe();render();return}
- await refreshCloud(true);
+ const owner=state.user?.id;
+ if(!owner){render();return}
+ if(!navigator.onLine){
+  if(!state.workspace)await useSnapshot(owner).catch(()=>false);
+  state.offlineSnapshot=!!state.workspace;
+  render();return;
+ }
+ const previous=state.workspace?.id;
+ try{
+  if(!await verifyAccount()){render();return}
+  const {data,error}=await state.db.from('workspace_members').select('workspace_id,role,status,workspaces(id,name,invite_code,created_by)').eq('user_id',owner);
+  if(error)throw error;
+  if(state.user?.id!==owner)return;
+  state.offlineSnapshot=false;
+  state.workspaces=(data||[]).filter(x=>x.status==='approved').map(x=>x.workspaces).filter(Boolean);
+  const preferred=localStorage.getItem('taskmate-current-workspace');
+  state.workspace=state.workspaces.find(x=>x.id===preferred)||state.workspaces[0]||null;
+  if(!state.workspace){await local.removeSnapshot(owner).catch(()=>{});render();return}
+  if(previous!==state.workspace.id){
+   state.photoReportLoaded=false;state.photoReportItems=[];
+   state.dashboardFetched=null;
+   await activeRoster();
+   if(state.shiftDate!==localDay())state.dashboardDate=state.shiftDate;
+  }
+  await readQueue().catch(()=>{});
+  await refreshCloud(!state.realtime||previous!==state.workspace.id);
+  queueLater();
+ }catch(error){
+  if(!state.workspace&&retryable(error)&&await useSnapshot(owner).catch(()=>false)){render();return;}
+  throw error;
+ }
 }
 async function refreshCloud(resubscribe=false){
- if(state.mode!=='cloud'||!state.user||!state.workspace)return;
+ if(state.mode!=='cloud'||!state.user||!state.workspace||!navigator.onLine||state.offlineSnapshot)return;
  const wid=state.workspace.id, db=state.db, userId=state.user.id;
  const [m,t]=await Promise.all([
   db.from('workspace_members').select('workspace_id,user_id,role,status,joined_at').eq('workspace_id',wid),
@@ -264,13 +298,18 @@ async function refreshCloud(resubscribe=false){
  }
  if(state.workspace?.id!==wid||state.user?.id!==userId)return;
  const members=m.data||[],tasks=t.data||[],ids=tasks.map(x=>x.id);
- const requests=[db.from('profiles').select('id,full_name').in('id',members.length?members.map(x=>x.user_id):[state.user.id])];
+ const requests=[db.from('profiles').select('id,full_name,nik,active,must_change_password').in('id',members.length?members.map(x=>x.user_id):[state.user.id])];
  if(ids.length){requests.push(db.from('task_checklists').select('*').in('task_id',ids));requests.push(db.from('task_evidence').select('*').in('task_id',ids))}
  const r=await Promise.all(requests);for(const v of r){if(v.error)throw v.error}
  if(state.workspace?.id!==wid||state.user?.id!==userId)return;
- state.members=members;state.tasks=tasks;state.profiles=r[0].data||[];state.checks=ids.length?(r[1].data||[]):[];state.evidence=ids.length?(r[2].data||[]):[];state.lastSync=new Date().toISOString();
+ state.profiles=r[0].data||[];state.members=members.map(m=>({...m,status:getProfile(m.user_id)?.active===false?'disabled':m.status}));state.tasks=tasks;state.checks=ids.length?(r[1].data||[]):[];state.evidence=ids.length?(r[2].data||[]):[];state.lastSync=new Date().toISOString();
  if(resubscribe)subscribe(wid);
- await loadShiftCloud();render();checkReminders();startPresenceTracking(wid);
+ await loadShiftCloud();
+ if(state.user?.id!==userId||state.workspace?.id!==wid)return;
+ if(!state.dashboardFetched&&state.tab==='home')state.dashboardLoading=true;
+ render();checkReminders();startPresenceTracking(wid);
+ if(state.tab==='home')await refreshDashboard();
+ saveSnapshot().catch(()=>{});
  if(window.TASKMATE_NATIVE_APP)tmNativeSyncReminders().catch(e=>console.warn("Native reminders:",e));
 }
 function unsubscribe(){if(state.realtime&&state.db)state.db.removeChannel(state.realtime);state.realtime=null;stopPresenceTracking()}
@@ -293,23 +332,33 @@ function subscribe(wid){
  .on('postgres_changes',{event:'*',schema:'public',table:'shift_staff_seed',filter:`workspace_id=eq.${wid}`},requestReload)
  .on('postgres_changes',{event:'*',schema:'public',table:'shift_rack_photos',filter:`workspace_id=eq.${wid}`},requestReload)
  .on('postgres_changes',{event:'*',schema:'public',table:'shift_map_photos',filter:`workspace_id=eq.${wid}`},requestReload)
+ .on('postgres_changes',{event:'*',schema:'public',table:'shift_map_photo_extras',filter:`workspace_id=eq.${wid}`},requestReload)
  .subscribe();state.realtime=chan;
 }
-function requestReload(){clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>{if(state.mode==='cloud'&&state.user)refreshCloud().catch(showError)},450)}
-async function syncNow(){
- if(state.reloading)return;
+function requestReload(){
+ clearTimeout(reloadTimer);
+ reloadTimer=setTimeout(()=>{
+  if(!state.user)return;
+  state.dashboardFetchedAt=0;
+  refreshCloud().catch(showError);
+ },450);
+}
+async function syncNow(silent=false){
+ if(state.reloading||!state.user)return;
  state.reloading=true;
  try{
-  if(state.mode==='cloud'){
-   if(!navigator.onLine)throw new Error('HP sedang offline. Sambungkan internet lalu coba sinkron ulang.');
-   await loadAll();
-  }else {persistDemo();render()}
-  notify('✓ Data HP sudah diperbarui dari Cloud · '+new Intl.DateTimeFormat('id-ID',{hour:'2-digit',minute:'2-digit'}).format(new Date()));
- }catch(e){showError(e)}finally{state.reloading=false}
+  if(!navigator.onLine)throw Error('Perangkat offline. Antrean disimpan di perangkat.');
+  await loadAll();
+  await drainQueue();
+  if(!silent&&state.gate?.active&&state.workspace)notify(queueItems.some(x=>x.status!=='done')?'Data diperbarui. Periksa antrean sinkronisasi.':'Data terbaru sudah dimuat.');
+ }catch(e){if(!silent)showError(e);else if(retryable(e)){state.offlineSnapshot=!!state.workspace;repaintQueue()}}
+ finally{state.reloading=false;}
 }
 function shell(inner){
- const headline={home:'Dashboard',shift:'Checklist Shift 1–3',tasks:'Daftar Tugas',reports:'Laporan Pekerjaan',team:'Tim & Anggota',settings:'Pengaturan'}[state.tab];
- return `<div class="app-shell"><aside class="sidebar"><div class="logo"><mark>✓</mark> TaskMate</div><div class="nav-caption">MENU UTAMA</div>${tabs.map(([id,t])=>`<button class="side-item ${state.tab===id?'active':''}" data-action="tab" data-tab="${id}"><span class="ico">${icons[id]}</span>${t}</button>`).join('')}<div class="sidebar-bottom"><h4>✨ Satu tim, satu progres.</h4><p>Atur tugas, pantau laporan, dan simpan bukti pekerjaan dalam satu tempat.</p></div></aside><main class="main"><header class="topbar"><div class="top-left"><div class="eyebrow">${state.workspace?esc(state.workspace.name):'TaskMate'} / ${dayLabel()}</div><h1>${headline}</h1></div><div class="top-actions">${state.mode==='cloud'?`<button type="button" id="tm-online-nav" class="tm-online-nav" data-action="tab" data-tab="team" title="Lihat akun yang sedang online">${esc(presenceTopLabel())}</button>`:''}<button type="button" class="tm-cloud-sync" data-action="sync" aria-label="Sinkron ulang data dari cloud" title="Sinkronkan sekarang dari Supabase"><span class="tm-sync-icon" aria-hidden="true">↻</span><span class="tm-sync-word">Sinkron</span></button><span class="chip ${state.mode==='demo'?'demo':''}"><i class="dot"></i>${state.mode==='demo'?'Mode demo':'Tersambung'}</span><div class="avatar" title="${esc(currentUserName())}">${esc(initials(currentUserName()))}</div></div></header>${state.mode==='demo'?`<div class="notice info"><span>ⓘ</span><span><b>Mode demo.</b> Data hanya tersimpan di HP ini. <button class="link-button" data-action="open-config">Hubungkan Supabase</button> untuk sinkron antar-HP.</span></div>`:''}${state.notice?`<div class="notice">${esc(state.notice)}</div>`:''}${inner}</main>${state.tab==='shift'?'':'<button class="floating" aria-label="Tambah tugas" data-action="new-task">+</button>'}<nav class="bottom-nav">${tabs.map(([id,t])=>`<button class="${state.tab===id?'active':''}" data-action="tab" data-tab="${id}"><span class="ico">${icons[id]}<span class="tm-pocket-nav-art">${tmPocketGlyph(id)}</span></span><span>${t==='Pengaturan'?'Setelan':t==='Checklist Shift'?'Shift':t}</span></button>`).join('')}</nav></div>`;
+ const links=tabs.filter(([id])=>id!=='team'||isAdmin());
+ const headline=Object.fromEntries(links)[state.tab]||'Dashboard';
+ const nav=([id,name])=>`<button class="${state.tab===id?'active':''}" data-action="tab" data-tab="${id}" ${state.tab===id?'aria-current="page"':''}><span class="ico">${icons[id]}</span><span>${id==='shift'?'Shift':id==='home'?'Beranda':id==='settings'?'Setelan':name}</span></button>`;
+ return `<div class="app-shell" style="--tm-nav-count:${links.length}"><aside class="sidebar"><div class="logo"><mark>✓</mark> TaskMate</div>${links.map(([id,t])=>`<button class="side-item ${state.tab===id?'active':''}" data-action="tab" data-tab="${id}"><span class="ico">${icons[id]}</span>${t}</button>`).join('')}</aside><main class="main"><header class="topbar"><div class="top-left"><div class="eyebrow">${esc(state.workspace.name)} · ${esc(dayLabel())}</div><h1>${esc(headline)}</h1></div><div class="top-actions"><button class="tm-retail-net" type="button" data-retail-net data-action="show-queue" aria-label="Lihat status sinkronisasi"></button><button type="button" class="tm-cloud-sync" data-action="sync" aria-label="Sinkron ulang"><span class="tm-sync-icon" aria-hidden="true">↻</span><span class="tm-sync-word">Sinkron</span></button></div></header>${inner}</main>${isAdmin()&&state.tab==='tasks'?'<button class="floating" aria-label="Tambah tugas" data-action="new-task">+</button>':''}<nav class="bottom-nav" aria-label="Navigasi utama">${links.map(nav).join('')}</nav></div>`;
 }
 function metric(label,value,icon,color,foot){return `<div class="metric"><div class="metric-top"><span class="metric-label">${label}</span><span class="metric-icon ${color}">${icon}</span></div><strong>${value}</strong><div class="metric-foot">${foot}</div></div>`}
 function taskCard(t){
@@ -317,18 +366,10 @@ function taskCard(t){
  return `<div class="task-card clickable" role="button" tabindex="0" data-action="detail" data-id="${esc(t.id)}"><div class="task-tick ${t.status==='done'?'done':''}">${t.status==='done'?'✓':'○'}</div><div class="task-body"><div class="task-title">${esc(t.title)}</div><div class="task-sub"><span>${overdue(t)?'🔴 Terlambat ':dueToday(t)?'🕒 Hari ini ':''}${esc(nice(t.due_at))}</span><i class="mini-dot"></i><span>${c.filter(x=>x.is_checked).length}/${c.length} checklist</span><i class="mini-dot"></i><span>📎 ${e.length}</span></div></div><div class="task-right"><div><span class="priority ${t.priority}">${priorityNames[t.priority]}</span><div class="progress-line"><b style="width:${p}%"></b></div></div><div class="small-avatar" title="${esc(n)}">${esc(initials(n))}</div></div></div>`;
 }
 function empty(icon,title,sub,button=''){return `<div class="empty"><div class="empty-icon">${icon}</div><h3>${esc(title)}</h3><p>${esc(sub)}</p>${button}</div>`}
-function tmOperationsPanel(){
- const rows=shiftNumbers.map(n=>{const total=myShiftTotal(n),done=myShiftDoneCount(n);return {n,total,done,pct:total?Math.round(done*100/total):0}});
- return `<section class="tm-ops panel"><div class="tm-ops-head"><div><small>OPERASIONAL · ${esc(cleanShiftDate())}</small><h2>Ringkasan shift</h2></div><span class="tm-net" role="status">${navigator.onLine?'Jaringan tersedia':'Offline'}</span></div><div class="tm-ops-grid">${rows.map(r=>`<div class="tm-ops-card"><strong>Shift ${r.n}</strong><b>${r.total?r.pct+'%':'—'}</b><progress max="100" value="${r.pct}" aria-label="Progres shift ${r.n}"></progress><small>${r.done}/${r.total} selesai · ${r.total-r.done} tersisa</small></div>`).join('')}</div><div class="tm-ops-actions"><button class="btn primary" data-action="tab" data-tab="shift">Checklist</button><button class="btn outline" data-action="tab" data-tab="reports">Laporan & foto</button></div></section>`;
-}
+
 window.addEventListener('online',()=>document.querySelectorAll('.tm-net').forEach(e=>e.textContent='Jaringan tersedia'));
 window.addEventListener('offline',()=>document.querySelectorAll('.tm-net').forEach(e=>e.textContent='Offline'));
-function dashboard(){
- const tasks=state.tasks,done=tasks.filter(t=>t.status==='done'),late=tasks.filter(overdue),active=tasks.filter(t=>t.status!=='done');
- const priorities=[...tasks].filter(t=>t.status!=='done').sort((a,b)=>Number(overdue(b))-Number(overdue(a)) || (a.due_at?+date(a.due_at):Infinity)-(b.due_at?+date(b.due_at):Infinity)).slice(0,5);
- const upcoming=tasks.filter(t=>t.status!=='done'&&(dueSoon(t)||overdue(t))).slice(0,4);
- return `${tmOperationsPanel()}${shiftDashboard()}<section class="welcome"><div><div class="tagline">WORK SMARTER, TOGETHER</div><h2>Halo, ${esc(currentUserName().split(' ')[0])}! 👋<br>Siap produktif hari ini?</h2><p>Pantau semua pekerjaan tim dan selesaikan tepat waktu.</p></div><button class="btn light" data-action="new-task">＋ Tambah tugas</button></section><section class="metrics">${metric('Total tugas',tasks.length,'▤','','Seluruh tugas tim')}${metric('Sedang berjalan',active.length,'↗','','Menunggu penyelesaian')}${metric('Selesai',done.length,'✓','green','Sudah dikonfirmasi')}${metric('Terlambat',late.length,'!','red','Perlu tindak lanjut')}</section><div class="split-layout"><section><div class="section-header"><div><h2>Prioritas pekerjaan</h2><p>Tugas yang perlu perhatian terlebih dahulu</p></div><button class="btn soft sm" data-action="tab" data-tab="tasks">Lihat semua →</button></div><div class="task-list">${priorities.length?priorities.map(taskCard).join(''):empty('🎉','Semua beres!','Tidak ada tugas aktif saat ini.','<button class="btn primary sm" data-action="new-task">Tambah tugas</button>')}</div></section><section><div class="section-header"><div><h2>Pengingat terdekat</h2><p>Deadline 24 jam ke depan & terlambat</p></div></div><div class="panel"><div class="activity">${upcoming.length?upcoming.map(t=>`<div class="activity-line"><div class="bubble">${overdue(t)?'⚠':'⏰'}</div><div><b>${esc(t.title)}</b><small>${overdue(t)?'Terlewat: ':'Batas waktu: '}${esc(niceTime(t.due_at))}</small></div></div>`).join(''):`<p class="small muted">Tidak ada pengingat mendesak. Good job!</p>`}</div><div style="height:1px;background:#f0f3f7;margin:17px 0"></div><h3>Ringkasan checklist</h3><p class="small muted">${state.checks.filter(x=>x.is_checked).length} dari ${state.checks.length} langkah pekerjaan telah dicentang.</p><div class="progress-line" style="width:100%;margin-top:12px;height:8px"><b style="width:${state.checks.length?Math.round(state.checks.filter(x=>x.is_checked).length/state.checks.length*100):0}%"></b></div></div></section></div>`;
-}
+
 function tasksPage(){
  const filtered=state.tasks.filter(t=>(state.filter==='all'||(state.filter==='mine'?t.assignee_id===state.user.id:state.filter==='late'?overdue(t):t.status===state.filter))&&(state.priority==='all'||t.priority===state.priority)&&(!state.search||(`${t.title} ${t.description} ${memberName(t.assignee_id)}`).toLowerCase().includes(state.search.toLowerCase())));
  return `<div class="section-header" style="margin-top:0"><div><h2>Manajemen tugas</h2><p>${state.tasks.length} pekerjaan tercatat dalam tim ini</p></div><button class="btn primary" data-action="new-task">＋ Tugas baru</button></div><div class="filter-row"><input id="task-search" class="search" placeholder="Cari tugas atau penanggung jawab…" value="${esc(state.search)}" autocomplete="off"><select id="priority-filter"><option value="all" ${state.priority==='all'?'selected':''}>Semua prioritas</option><option value="high" ${state.priority==='high'?'selected':''}>Tinggi</option><option value="normal" ${state.priority==='normal'?'selected':''}>Sedang</option><option value="low" ${state.priority==='low'?'selected':''}>Rendah</option></select><div class="seg">${[['all','Semua'],['mine','Milik saya'],['doing','Proses'],['done','Selesai'],['late','Telat']].map(([v,l])=>`<button class="${state.filter===v?'active':''}" data-action="filter" data-filter="${v}">${l}</button>`).join('')}</div></div><div class="task-list" id="task-list">${filtered.length?filtered.map(taskCard).join(''):empty('🔎','Tugas tidak ditemukan','Coba ubah filter atau buat tugas baru.')}</div>`;
@@ -341,7 +382,7 @@ function reportItems(){
 }
 function reportsPage(){
  const a=reportItems(),done=a.filter(t=>t.status==='done'),late=a.filter(overdue);
- return photoReportPanel()+`<div class="section-header" style="margin-top:0"><div><h2>Rekap laporan pekerjaan</h2><p>Ringkasan tugas beserta checklist dan bukti pengerjaan</p></div><div class="seg">${[['today','Hari ini'],['week','7 hari'],['month','30 hari']].map(([v,l])=>`<button data-action="report-range" data-value="${v}" class="${state.reportRange===v?'active':''}">${l}</button>`).join('')}</div></div><div class="metrics">${metric('Total laporan',a.length,'▤','','Dalam periode ini')}${metric('Selesai',done.length,'✓','green','Tuntas dikerjakan')}${metric('Belum selesai',a.length-done.length,'⌛','amber','Sedang menunggu')}${metric('Terlambat',late.length,'!','red','Belum terselesaikan')}</div><div class="section-header"><div><h2>Detail laporan</h2><p>Unduh sebagai CSV atau bagikan ke WhatsApp</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn outline sm" data-action="copy-report">Salin laporan</button><button class="btn primary sm" data-action="export-csv">↓ Ekspor CSV</button></div></div><div class="panel table-scroll" style="padding:0">${a.length?`<table class="report-table"><thead><tr><th>Pekerjaan</th><th>Petugas</th><th>Deadline</th><th>Checklist</th><th>Bukti</th><th>Status</th></tr></thead><tbody>${a.map(t=>`<tr><td>${esc(t.title)}</td><td>${esc(memberName(t.assignee_id))}</td><td>${esc(nice(t.due_at))}</td><td>${taskChecks(t.id).filter(x=>x.is_checked).length}/${taskChecks(t.id).length}</td><td>${taskProofs(t.id).length} file</td><td><span class="status-pill ${t.status}">${statusNames[t.status]}</span></td></tr>`).join('')}</tbody></table>`:empty('▤','Belum ada laporan','Tidak ada tugas yang sesuai dengan periode ini.')}</div><div class="notice info" style="margin-top:16px">ⓘ &nbsp; Data laporan mengikuti status tugas dan checklist terbaru yang sudah disimpan.</div>`;
+ return performancePanel()+photoReportPanel()+`<div class="section-header" style="margin-top:0"><div><h2>Rekap laporan pekerjaan</h2><p>Ringkasan tugas beserta checklist dan bukti pengerjaan</p></div><div class="seg">${[['today','Hari ini'],['week','7 hari'],['month','30 hari']].map(([v,l])=>`<button data-action="report-range" data-value="${v}" class="${state.reportRange===v?'active':''}">${l}</button>`).join('')}</div></div><div class="metrics">${metric('Total laporan',a.length,'▤','','Dalam periode ini')}${metric('Selesai',done.length,'✓','green','Tuntas dikerjakan')}${metric('Belum selesai',a.length-done.length,'⌛','amber','Sedang menunggu')}${metric('Terlambat',late.length,'!','red','Belum terselesaikan')}</div><div class="section-header"><div><h2>Detail laporan</h2><p>Unduh sebagai CSV atau bagikan ke WhatsApp</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn outline sm" data-action="copy-report">Salin laporan</button><button class="btn primary sm" data-action="export-csv">↓ Ekspor CSV</button></div></div><div class="panel table-scroll" style="padding:0">${a.length?`<table class="report-table"><thead><tr><th>Pekerjaan</th><th>Petugas</th><th>Deadline</th><th>Checklist</th><th>Bukti</th><th>Status</th></tr></thead><tbody>${a.map(t=>`<tr><td>${esc(t.title)}</td><td>${esc(memberName(t.assignee_id))}</td><td>${esc(nice(t.due_at))}</td><td>${taskChecks(t.id).filter(x=>x.is_checked).length}/${taskChecks(t.id).length}</td><td>${taskProofs(t.id).length} file</td><td><span class="status-pill ${t.status}">${statusNames[t.status]}</span></td></tr>`).join('')}</tbody></table>`:empty('▤','Belum ada laporan','Tidak ada tugas yang sesuai dengan periode ini.')}</div><div class="notice info" style="margin-top:16px">ⓘ &nbsp; Data laporan mengikuti status tugas dan checklist terbaru yang sudah disimpan.</div>`;
 }
 // TaskMate v19: galeri bukti foto Shift (cloud only), per tanggal/shift/PIC.
 // Tidak ada data foto yang disalin ke GitHub; signed URL berumur pendek.
@@ -349,7 +390,7 @@ function photoReportFiltered(){
  return state.photoReportItems.filter(row=>(state.photoReportShift==='all'||row.shift===Number(state.photoReportShift))
   &&(state.photoReportPic==='all'||row.userId===state.photoReportPic)
   &&(state.photoReportType==='all'||row.kind===state.photoReportType)
-  &&(!state.photoReportSearch||(`${row.title} ${row.name} ${row.type}`).toLocaleLowerCase('id').includes(state.photoReportSearch.toLocaleLowerCase('id'))));
+  &&(!state.photoReportSearch||(`${row.title} ${row.name} ${row.type} ${getProfile(row.userId)?.nik||''}`).toLocaleLowerCase('id').includes(state.photoReportSearch.toLocaleLowerCase('id'))));
 }
 function photoReportPicName(uid){return getProfile(uid)?.full_name||'Petugas belum dikenal'}
 function photoReportClock(ts){
@@ -362,7 +403,7 @@ function photoReportPanel(){
  const rows=photoReportFiltered();
  const people=[...new Set(state.photoReportItems.map(x=>x.userId).filter(Boolean))];
  const options=[...new Set(isAdmin()?[...people,...state.members.filter(x=>x.status==='approved').map(x=>x.user_id)]:[state.user?.id])]
-   .map(id=>({id,name:photoReportPicName(id)})).sort((a,b)=>a.name.localeCompare(b.name,'id'));
+   .map(id=>({id,name:displayName(id)})).sort((a,b)=>a.name.localeCompare(b.name,'id'));
  const all=state.photoReportItems.length;
  const loading=state.photoReportBusy;
  const racks=rows.filter(x=>x.kind==='rack').length;
@@ -378,31 +419,35 @@ function photoReportPanel(){
    <label>Shift<select id="photo-report-shift" class="field"><option value="all">Semua shift</option>${[1,2,3].map(n=>`<option value="${n}" ${state.photoReportShift===String(n)?'selected':''}>Shift ${n}</option>`).join('')}</select></label>
    <label>PIC / petugas<select id="photo-report-pic" class="field"><option value="all">Semua petugas</option>${options.map(x=>`<option value="${esc(x.id)}" ${state.photoReportPic===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
    <label>Jenis foto<select id="photo-report-type" class="field"><option value="all">Semua jenis</option>${[['task','Tugas umum'],['shift','Checklist shift'],['rack','Rak'],['map','Map Do It']].map(([k,n])=>`<option value="${k}" ${state.photoReportType===k?'selected':''}>${n}</option>`).join('')}</select></label>
-   <label>Cari foto<input id="photo-report-search" class="field" placeholder="Cari tugas atau nama PIC…" value="${esc(state.photoReportSearch)}" /></label>
+   <label>Cari foto<input id="photo-report-search" class="field" placeholder="Cari tugas, nama, atau NIK…" value="${esc(state.photoReportSearch)}" /></label>
   </div>
   <div class="photo-report-toolbar">
    <button type="button" class="btn soft sm" data-action="photo-report-load" ${loading?'disabled':''}>${loading?'Memuat foto…':'↻ Muat ulang foto'}</button>
+   <button type="button" class="btn outline sm" data-action="gallery-download" ${!rows.length||loading?'disabled':''}>Unduh foto (ZIP)</button>
    ${isAdmin()?`<button type="button" class="btn primary sm" data-action="photo-report-pdf" ${!rows.length||loading?'disabled':''}>↓ Unduh PDF dengan foto (${rows.length})</button>`:''}
   </div>
   ${state.photoReportError?`<p class="photo-report-error" role="alert">${esc(state.photoReportError)}</p>`:''}
   ${state.photoReportLoaded?`<div class="photo-report-stats"><span><b>${rows.length}</b> foto terpilih</span><span>${racks} rak</span><span>${maps} Map Do It</span><span>${checks} tugas shift</span><span>${tasks} tugas umum</span></div>`:''}
-  ${!state.photoReportLoaded?`<p class="photo-report-empty">${loading?'Membaca bukti foto dari Supabase…':'Tekan “Muat ulang foto” untuk melihat bukti dari cloud.'}</p>`
+  ${loading?'<div class="tm-retail-skeleton" aria-hidden="true"></div>':''}
+  ${!state.photoReportLoaded?`<p class="photo-report-empty">${loading?'Memuat foto…':'Tekan “Muat ulang foto” untuk melihat bukti dari cloud.'}</p>`
   :rows.length===0?`<p class="photo-report-empty">Belum ada foto terverifikasi dalam catatan database untuk filter ini. Periksa tanggal, shift, atau PIC. Foto yang hanya ada di Storage tetapi belum tercatat belum dianggap berhasil dikirim.</p>`
   :`<div class="photo-report-grid">${rows.map(row=>`<article class="photo-report-card" data-photo-id="${esc(row.id)}">
-   ${row.signedUrl?`<button class="photo-report-image" data-action="photo-report-open" data-id="${esc(row.id)}" title="Buka foto ukuran penuh"><img src="${esc(row.signedUrl)}" alt="Bukti foto ${esc(row.title)}" loading="lazy" referrerpolicy="no-referrer" /></button>`:`<div class="photo-report-image photo-report-nopreview">Preview tidak tersedia</div>`}
+   ${`<button class="photo-report-image" data-action="photo-report-open" data-id="${esc(row.id)}" title="Buka foto ukuran penuh"><span data-gallery-thumb="${esc(row.id)}">Foto bukti</span></button>`}
    <div class="photo-report-info"><span class="photo-report-type">${esc(row.type)}</span><strong>${esc(row.title)}</strong>
    <small>${esc(row.name)}${row.shift?' · Shift '+row.shift:''}</small><small>📷 Diambil: ${esc(photoReportClock(row.capturedAt))}</small>
    <small>☁ Diterima: ${esc(photoReportClock(row.receivedAt))}</small>
 
-   <button type="button" class="btn outline sm" data-action="photo-report-open" data-id="${esc(row.id)}">Lihat foto</button></div>
+   <button type="button" class="btn outline sm" data-action="photo-report-open" data-id="${esc(row.id)}">Lihat foto</button><button type="button" class="btn outline sm" data-action="gallery-download" data-id="${esc(row.id)}">Unduh foto</button></div>
   </article>`).join('')}</div>`}
-  <p class="photo-report-foot">Foto asli tetap tersimpan di bucket privat Supabase. Galeri memakai link sementara; berkas PDF khusus admin diunduh ke perangkat. Total foto yang dapat diakses pada tanggal ini: ${all}.</p>
+  <p class="photo-report-foot">Foto asli tetap tersimpan di bucket privat Supabase. Akses galeri diperiksa oleh server. Berkas PDF khusus Admin dapat diunduh ke perangkat. Total foto yang dapat diakses pada tanggal ini: ${all}.</p>
  </section>`;
 }
 async function loadPhotoReport(){
- if(state.mode!=='cloud'||!state.workspace||!state.user)throw new Error('Masuk ke akun Cloud TaskMate untuk melihat galeri foto.');
+ if(!state.workspace||!state.user)throw Error('Masuk untuk membuka galeri.');
+ if(!navigator.onLine||state.offlineSnapshot)throw Error('Sambungkan internet untuk membuka galeri foto.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(state.photoReportDate))throw new Error('Tanggal laporan tidak valid.');
- const wid=state.workspace.id,day=state.photoReportDate,db=state.db;
+ const wid=state.workspace.id,day=state.photoReportDate,db=state.db,owner=state.user.id, request=++galleryRead;
+ const valid=()=>galleryRead===request&&state.workspace?.id===wid&&state.user?.id===owner;
  state.photoReportBusy=true;state.photoReportError='';state.photoReportLoaded=false;render();
  try{
   const [rack, maps, mapExtras, logs, assignments]=await Promise.all([
@@ -425,14 +470,14 @@ async function loadPhotoReport(){
   const rows=[];
   for(const p of rack.data||[])rows.push({id:'rack:'+p.id,kind:'rack',type:'Sisir Harga',title:'Rak '+(rackNames.get(p.assignment_id)||'Kode rak tidak diketahui'),
    userId:p.user_id,name:photoReportPicName(p.user_id),shift:p.shift_number,bucket:'shift-extra-evidence',path:p.object_path,
-   capturedAt:p.client_captured_at,receivedAt:p.server_received_at||p.created_at,signedUrl:''});
+   capturedAt:p.client_captured_at,receivedAt:p.server_received_at||p.created_at});
   for(const p of [...(maps.data||[]),...(mapExtras.data||[])])rows.push({id:'map:'+p.id,kind:'map',type:'Map Do It',title:p.rack_note||'Foto display',
    userId:p.user_id,name:photoReportPicName(p.user_id),shift:p.shift_number,bucket:'shift-extra-evidence',path:p.object_path,
-   capturedAt:p.client_captured_at,receivedAt:p.server_received_at||p.created_at,signedUrl:''});
+   capturedAt:p.client_captured_at,receivedAt:p.server_received_at||p.created_at});
   for(const p of shiftEvidence){const l=logMap.get(p.log_id);if(!l)continue;if(!String(p.mime_type||'').startsWith('image/'))continue;
    rows.push({id:'shift:'+p.id,kind:'shift',type:'Checklist Shift',title:(l.item_key||'Tugas').replace(/[-_]/g,' '),
    userId:p.uploaded_by,name:photoReportPicName(p.uploaded_by),shift:l.shift_number,bucket:'shift-evidence',path:p.object_path,
-   capturedAt:p.client_captured_at,receivedAt:p.server_received_at||p.created_at,signedUrl:''});
+   capturedAt:p.client_captured_at,receivedAt:p.server_received_at||p.created_at});
   }
   // Bukti tugas umum disimpan di bucket privat terpisah; hanya cari tugas yang dapat dilihat akun saat ini.
   const allowedTaskIds=state.tasks.filter(t=>t.workspace_id===wid).map(t=>t.id);
@@ -449,35 +494,21 @@ async function loadPhotoReport(){
     if(`${parts.year}-${parts.month}-${parts.day}`!==day)continue;
     rows.push({id:'task:'+p.id,kind:'task',type:'Tugas Umum',title:titleByTask.get(p.task_id)||'Tugas',
      userId:p.uploaded_by,name:photoReportPicName(p.uploaded_by),shift:0,bucket:'task-evidence',path:p.object_path,
-     capturedAt:p.client_captured_at,receivedAt:p.created_at,signedUrl:''});
+     capturedAt:p.client_captured_at,receivedAt:p.created_at});
    }
   }
   // Admin melihat seluruh pekerjaan; anggota biasa hanya foto yang diunggah sendiri.
-  const visibleRows=isAdmin()?rows:rows.filter(x=>x.userId===state.user.id);
+  if(!valid())return;
+  const visibleRows=isAdmin()?rows:rows.filter(x=>x.userId===owner);
   visibleRows.sort((a,b)=>String(b.receivedAt).localeCompare(String(a.receivedAt)));
-  // Batch signed URLs; data file tidak pernah disimpan dalam kode/HTML publik.
-  for(const bucket of ['shift-extra-evidence','shift-evidence','task-evidence']){
-   const grouped=visibleRows.filter(x=>x.bucket===bucket&&x.path);
-   for(let i=0;i<grouped.length;i+=80){
-    const slice=grouped.slice(i,i+80);
-    const r=await db.storage.from(bucket).createSignedUrls(slice.map(x=>x.path),900);
-    if(r.error)throw r.error;
-    (r.data||[]).forEach((url,j)=>{if(slice[j]&&!url.error)slice[j].signedUrl=url.signedUrl||''});
-   }
-  }
-  if(state.workspace?.id!==wid||state.photoReportDate!==day)return;
+  if(!valid()||state.photoReportDate!==day)return;
   state.photoReportItems=visibleRows;state.photoReportLoaded=true;
- }catch(e){state.photoReportError='Gagal memuat foto dari cloud: '+errMessage(e);state.photoReportItems=[];state.photoReportLoaded=true;}
- finally{state.photoReportBusy=false;render()}
+ }catch(e){if(!valid())return;state.photoReportError='Gagal memuat foto dari cloud: '+errMessage(e);state.photoReportItems=[];state.photoReportLoaded=true;}
+ finally{if(valid()){state.photoReportBusy=false;if(state.tab==='reports')render()}}
 }
 async function openPhotoReportFile(id){
- if(state.mode!=='cloud'||!state.user)return;
- const item=state.photoReportItems.find(x=>x.id===id);if(!item)throw new Error('Bukti foto tidak ditemukan dalam laporan.');
- const tab=window.open('about:blank','_blank');
- const r=await state.db.storage.from(item.bucket).createSignedUrl(item.path,120);
- if(r.error){tab?.close();throw r.error}
- if(tab)tab.location.href=r.data.signedUrl;
- else window.location.href=r.data.signedUrl;
+ const item=state.photoReportItems.find(x=>x.id===id);
+ if(item)await previewEvidence(item.bucket,item.path,item.title);
 }
 function photoReportJpeg(blob){
  return new Promise((resolve,reject)=>{
@@ -493,6 +524,7 @@ function photoReportJpeg(blob){
  });
 }
 async function exportPhotoReportPdf(){
+ await local.library('jspdf');
  if(!isAdmin())throw new Error('Laporan PDF khusus Admin Tim');
  if(state.mode!=='cloud')throw new Error('Laporan PDF hanya dapat diunduh dari mode cloud');
  const photos=photoReportFiltered();if(!photos.length)throw new Error('Tidak ada foto untuk filter ini.');
@@ -520,10 +552,8 @@ async function exportPhotoReportPdf(){
   pdf.text('Diterima server: '+photoReportClock(item.receivedAt),margin,68);
   let imageY=82;
   try{
-   const res=await state.db.storage.from(item.bucket).createSignedUrl(item.path,120);
-   if(res.error)throw res.error;
-   const file=await fetch(res.data.signedUrl);if(!file.ok)throw new Error('HTTP '+file.status);
-   const jpg=await photoReportJpeg(await file.blob());
+   const file=await evidenceBlob(item.bucket,item.path);
+   const jpg=await photoReportJpeg(file);
    const maxW=180,maxH=195;
    let iw=maxW,ih=iw/jpg.ratio;
    if(ih>maxH){ih=maxH;iw=ih*jpg.ratio}
@@ -536,65 +566,40 @@ async function exportPhotoReportPdf(){
 }
 
 function teamPage(){
- const code=state.workspace.invite_code,admin=isAdmin(),members=state.members.filter(m=>m.status==='approved'),pending=state.members.filter(m=>m.status==='pending'),other=state.members.filter(m=>m.status==='rejected'||m.status==='disabled');
- const adminButton=(m,action,label,cls='outline')=>`<button class="btn ${cls} sm" type="button" data-action="manage-member" data-id="${esc(m.user_id)}" data-member-action="${action}">${label}</button>`;
- const linkedIds=new Set(state.staffLinks.map(l=>l.user_id));
- const availableExcel=IMPORTED.staff.filter(p=>!state.staffLinks.some(l=>l.staff_key===p.key));
- const linkButton=m=>state.mode==='cloud'&&availableExcel.length?`<button class="btn primary sm" type="button" data-action="approve-link-open" data-id="${esc(m.user_id)}">${m.status==='pending'?'✓ Setujui + Tautkan':'🔗 Tautkan ke Excel'}</button>`:'';
-
- const person=(m)=>`<div class="person-row" style="flex-wrap:wrap;gap:10px"><div class="avatar">${esc(initials(memberName(m.user_id)))}</div><div style="flex:1;min-width:130px"><strong>${esc(memberName(m.user_id))}</strong><br><span>${m.user_id===state.user.id?'Akun Anda':m.status==='pending'?'Menunggu persetujuan':m.status==='disabled'?'Akses nonaktif':m.status==='rejected'?'Ditolak':m.role==='admin'?'Admin':'Karyawan'}</span></div>${m.status==='approved'?`<span data-tm-presence-user="${esc(m.user_id)}">${presenceInline(m.user_id)}</span>`:''}<span class="status-pill ${m.status==='approved'&&m.role==='admin'?'doing':''}">${m.status==='pending'?'Pending':m.status==='disabled'?'Nonaktif':m.status==='rejected'?'Ditolak':m.role==='admin'?'Admin':'Aktif'}</span>${admin?`<div style="display:flex;gap:6px;flex-wrap:wrap;width:100%;margin:3px 0 0 48px">${m.status==='pending'?linkButton(m)+adminButton(m,'approve','Setujui tanpa tautan')+adminButton(m,'reject','Tolak','danger'):m.status==='approved'?(linkedIds.has(m.user_id)?'':linkButton(m))+adminButton(m,m.role==='admin'?'demote':'promote',m.role==='admin'?'Jadikan karyawan':'Jadikan admin')+adminButton(m,'disable','Nonaktifkan','danger'):adminButton(m,'reactivate','Aktifkan kembali')}</div>`:''}</div>`;
- return `<div class="section-header" style="margin-top:0"><div><h2>Manajemen Akun & Tim</h2><p>Setujui karyawan sebelum mereka mengakses data toko</p></div>${state.mode==='cloud'?`<button class="btn outline sm" data-action="open-workspace">＋ Tim lainnya</button>`:''}</div>
- <div class="notice info" style="margin-bottom:12px">🔒 Karyawan baru tidak otomatis memperoleh akses. Admin dapat memilih <b>Setujui + Tautkan</b>, lalu memilih nama Excel yang benar. Jadwal dan rak langsung disinkronkan tanpa perlu klik ulang. Karyawan nonaktif tidak dapat membaca data tim.</div>
- ${presencePanel()}
- ${admin?`<section class="panel" style="margin-bottom:14px"><h3>Permintaan Persetujuan · ${pending.length}</h3>${pending.length?pending.map(person).join(''):'<p class="small muted">Tidak ada permintaan baru.</p>'}</section>`:''}
- <div class="split-layout"><section class="panel"><h3>Anggota Aktif · ${members.length}</h3>${members.length?members.map(person).join(''):'<p class="small muted">Belum ada anggota aktif.</p>'}${admin&&other.length?`<div style="margin-top:18px"><h3>Ditolak / Dinonaktifkan · ${other.length}</h3>${other.map(person).join('')}</div>`:''}</section>
- <section class="panel"><h3>Kode Undangan Tim</h3><p class="small muted">Bagikan hanya ke calon karyawan. Mereka tetap perlu disetujui admin setelah memasukkan kode ini.</p><div class="codebox"><strong>${esc(code)}</strong><p>${state.mode==='demo'?'Kode contoh':'Kode tim — persetujuan tetap wajib'}</p></div><button class="btn soft block" data-action="copy-code">⧉ Salin kode tim</button><button class="btn outline block" style="margin-top:10px" data-action="sync">↻ Perbarui daftar anggota</button><p class="small muted" style="margin-top:15px">Perubahan status berlaku di server Supabase. Akun yang dinonaktifkan harus disetujui ulang bila ingin menggunakan tim ini.</p></section></div>`;
+ if(!isAdmin())return '';
+ return `<section class="panel tm-retail-panel"><div class="section-header"><div><h2>Manajemen karyawan</h2><p>Kelola akun dan hubungkan NIK dengan jadwal serta PIC rak.</p></div><button class="btn primary" data-action="employee-new">Tambah karyawan</button></div>
+ <div class="tm-retail-grid"><label class="tm-retail-field">Cari nama atau NIK<input class="field" id="employee-query" value="${esc(state.employeeQuery||'')}" placeholder="Cari karyawan"></label><label class="tm-retail-field">Impor akun Excel<input class="field" id="employee-excel" type="file" accept=".xlsx,.xls"><small>Gunakan kolom NIK dan Nama. Format NIK sebagai teks.</small></label></div>
+ <div id="employee-list">${employeeList()}</div></section>${presencePanel()}`;
 }
 function settingsPage(){
- return `<div class="section-header" style="margin-top:0"><div><h2>Pengaturan aplikasi</h2><p>Pengingat, akun, dan koneksi cloud</p></div></div>${personalThemePicker()}<div class="panel"><div class="settings-item"><div><h4>Mode penyimpanan</h4><p>${state.mode==='cloud'?'Supabase — data tim tersimpan online dan tersinkron antar HP.':'Demo — data hanya tersimpan lokal di perangkat ini.'}</p></div><span class="chip ${state.mode==='demo'?'demo':''}"><i class="dot"></i>${state.mode==='demo'?'Lokal':'Cloud'}</span></div><div class="settings-item"><div><h4>Notifikasi deadline</h4><p>${window.TASKMATE_NATIVE_APP?'Pengingat deadline dijadwalkan Android (30 menit sebelum jatuh tempo), termasuk ketika aplikasi ditutup.':'Aktifkan pengingat browser saat aplikasi sedang terbuka (30 menit sebelum deadline).'}</p></div><button class="btn soft sm" data-action="notifications">${typeof Notification!=='undefined'&&Notification.permission==='granted'?'Sudah aktif':'Aktifkan'}</button></div><div class="settings-item"><div><h4>Sinkronisasi HP ↔ Cloud</h4><p>Tarik data terbaru dari Supabase. Terakhir: ${state.lastSync?esc(niceTime(state.lastSync)):'Belum pernah'}.</p></div><button class="btn outline sm" data-action="sync">↻ Sinkronkan sekarang</button></div><div class="settings-item"><div><h4>Pengaturan server Supabase</h4><p>${state.mode==='cloud'?'Proyek cloud terhubung.':'Hubungkan proyek Supabase untuk memakai banyak HP.'}</p></div><button class="btn outline sm" data-action="open-config">${state.mode==='cloud'?'Lihat konfigurasi':'Hubungkan'}</button></div>${state.mode==='cloud'?`<div class="settings-item"><div><h4>Akun pengguna</h4><p>${esc(state.user?.email||'')} · ${esc(currentUserName())}</p></div><button class="btn danger sm" data-action="logout">Keluar</button></div>`:`<div class="settings-item"><div><h4>Reset data demo</h4><p>Hapus tugas demo pada perangkat ini dan kembalikan data contoh.</p></div><button class="btn danger sm" data-action="reset-demo">Reset</button></div>`}</div><div class="notice info" style="margin-top:18px">🔒 &nbsp; Foto bukti pada mode cloud menggunakan bucket privat. Hanya anggota tim yang memiliki akses.</div>`;
+ return `<section class="panel tm-retail-panel"><h2>Akun</h2><div class="tm-retail-row"><div><strong>${esc(currentUserName())}</strong><small>NIK ${esc(state.gate?.nik)} · ${isAdmin()?'Admin':'Karyawan'}</small></div><div class="tm-retail-actions"><button class="btn outline sm" data-action="open-password">Ganti password</button><button class="btn danger sm" data-action="logout">Keluar</button></div></div><div class="tm-retail-row"><div><strong>Pengingat pekerjaan</strong><small>Aktifkan izin untuk menerima notifikasi jadwal dan pekerjaan tertunda.</small></div><button class="btn outline sm" data-action="notifications">Aktifkan</button></div><div class="tm-retail-row"><div><strong>Sinkronisasi</strong><small>${state.lastSync?'Terakhir '+esc(niceTime(state.lastSync)):'Belum disinkronkan'}</small></div><button class="btn outline sm" data-action="sync">Sinkronkan</button></div></section>${queuePanel()}${personalThemePicker()}`;
 }
 function authPage(){
- const signup=state.authTab==='signup';
- return `<div class="auth-wrap"><div class="auth-card"><div class="auth-brand"><span>✓</span> TaskMate</div><h1>${signup?'Buat akun baru':'Selamat datang kembali'}</h1><p>${signup?'Buat akun untuk bekerja bersama tim di beberapa HP.':'Login untuk mengakses tugas, laporan, dan bukti pekerjaan tim Anda.'}</p><div class="auth-tabs"><button data-action="auth-tab" data-tab="login" class="${signup?'':'active'}">Masuk</button><button data-action="auth-tab" data-tab="signup" class="${signup?'active':''}">Daftar akun</button></div><form id="auth-form">${signup?`<div class="form-grp"><label>Nama lengkap</label><input class="field" name="full_name" placeholder="Nama Anda" maxlength="100" required></div>`:''}<div class="form-grp"><label>Email</label><input class="field" type="email" name="email" placeholder="nama@email.com" required autocomplete="email"></div><div class="form-grp"><label>Password</label><input class="field" type="password" name="password" minlength="6" required autocomplete="${signup?'new-password':'current-password'}" placeholder="Minimal 6 karakter"></div><button class="btn primary block" type="submit">${signup?'Daftar sekarang':'Masuk ke TaskMate'}</button></form><div class="back-link" data-action="forgot-pass">Lupa password?</div><div class="back-link" data-action="demo-mode">← Coba demo tanpa login</div></div></div>`;
+ return retailAuth('Masuk ke TaskMate','Masukkan NIK dan password yang diberikan Admin.',`<form id="auth-form" class="tm-retail-grid"><label class="tm-retail-field">NIK<input class="field" name="nik" autocomplete="username" inputmode="numeric" maxlength="30" pattern="[0-9]{1,30}" required></label>${passwordInput('password','Password','current-password')}<button class="btn primary block" type="submit">Masuk</button></form><p class="small muted">Lupa password? Hubungi Admin toko untuk reset akun.</p>`);
 }
 function noWorkspacePage(){
- const requests=state.joinRequests||[];
- const statusLabels={pending:'Menunggu persetujuan admin',rejected:'Ditolak admin',disabled:'Akses dinonaktifkan'};
- return `<div class="auth-wrap"><div class="auth-card"><div class="auth-brand"><span>✓</span> TaskMate</div><h1>Gabung ke Tim TaskMate</h1><p>Buat tim baru atau ajukan bergabung menggunakan kode dari admin. Akun baru hanya bisa melihat data setelah disetujui.</p>
- ${requests.length?`<section class="panel" style="padding:14px;margin-bottom:18px"><h3>Status permintaan saya</h3>${requests.map(r=>`<div class="person-row" style="gap:8px"><div style="flex:1"><b>${esc(r.workspace_name)}</b><br><span class="small muted">${esc(statusLabels[r.member_status]||r.member_status)}</span></div><span class="status-pill ${r.member_status==='pending'?'doing':''}">${r.member_status==='pending'?'Diproses':r.member_status==='disabled'?'Nonaktif':'Ditolak'}</span></div>`).join('')}<button class="btn outline block" data-action="refresh-requests" style="margin-top:10px">↻ Cek status terbaru</button></section>`:''}
- <form id="create-workspace"><div class="form-grp"><label>Nama tim baru</label><input class="field" name="name" required minlength="2" maxlength="100" placeholder="Contoh: Tim Toko"></div><button class="btn primary block" type="submit">＋ Buat tim baru (sebagai admin)</button></form>
- <div style="text-align:center;color:#9ca9b8;font-size:12px;margin:21px">— ATAU —</div><form id="join-workspace"><div class="form-grp"><label>Kode undangan dari admin</label><input class="field" name="code" required placeholder="Contoh: A1B2C3D4" style="text-transform:uppercase"></div><button class="btn outline block" type="submit">Kirim permintaan gabung</button></form><p class="small muted" style="margin-top:12px">Permintaan harus disetujui admin sebelum Anda dapat membaca jadwal dan tugas tim.</p><div class="back-link" data-action="logout">Keluar dari akun</div></div></div>`;
+ return retailAuth(state.gate&&!state.gate.active?'Akun nonaktif':'Akses tim belum tersedia','Hubungi Admin toko untuk memeriksa akun atau penugasan.',`<div class="tm-retail-actions"><button class="btn outline" data-action="refresh-requests">Periksa akses</button><button class="btn danger" data-action="logout">Keluar</button></div>`);
 }
 function render(){
  applyPersonalTheme();
  let html;
  if(state.mode==='cloud'&&!state.user)html=authPage();
- else if(state.mode==='cloud'&&!state.workspace)html=noWorkspacePage();
- else html=shell(({home:dashboard,shift:shiftPage,tasks:tasksPage,reports:reportsPage,team:teamPage,settings:settingsPage})[state.tab]());
+ else if(state.gate?.mustChange&&state.gate?.active)html=changePasswordPage();
+ else if(!state.workspace)html=noWorkspacePage();
+ else{if(state.tab==='team'&&!isAdmin())state.tab='home';html=shell(({home:retailDashboard,shift:shiftPage,tasks:tasksPage,reports:reportsPage,team:teamPage,settings:settingsPage})[state.tab]());}
  for(const el of document.querySelectorAll('[data-taskmate-inner-scroll]')){
   const key=el.dataset.taskmateScrollScope||`${state.shiftDate}:${state.shiftNumber}:${el.dataset.taskmateInnerScroll}`;
   tmInnerScrollMemory.set(key,el.scrollTop);
  }
  $('#app').innerHTML=html+(state.modal?modalHtml():'');
+ repaintQueue();
  for(const el of document.querySelectorAll('[data-taskmate-inner-scroll]')){
   const key=el.dataset.taskmateScrollScope||`${state.shiftDate}:${state.shiftNumber}:${el.dataset.taskmateInnerScroll}`;
   if(tmInnerScrollMemory.has(key))el.scrollTop=tmInnerScrollMemory.get(key);
  }
- if(state.mode==='cloud'){hydrateProofThumbs();hydrateShiftThumbs();tmHydratePhotoGrid();}
+ if(state.mode==='cloud'&&navigator.onLine&&state.workspace){tmHydratePhotoGrid();}
 }
-async function hydrateProofThumbs(){
- for(const el of $$('[data-proof-thumb]')){
-  const proof=state.evidence.find(p=>p.id===el.dataset.proofThumb);
-  if(!proof)continue;
-  let record=signedThumbs.get(proof.object_path);
-  if(!record || record.exp < Date.now()){
-   const {data,error}=await state.db.storage.from('task-evidence').createSignedUrl(proof.object_path,120);
-   if(error)continue;
-   record={url:data.signedUrl,exp:Date.now()+100000};signedThumbs.set(proof.object_path,record);
-  }
-  if(el.isConnected){const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.src=record.url;img.alt='Bukti pekerjaan';el.replaceWith(img)}
- }
-}
+
 // v31 Foto Grid. Foto asli tetap di bucket privat; gambar grid dibuat sementara di HP.
 function tmPhotoGroup(kind,groupId){
  if(kind==='task')return state.evidence.filter(p=>p.task_id===groupId);
@@ -612,22 +617,76 @@ function tmPhotoGrid(kind,groupId,photos,title='Foto bukti'){
  <div class="tm-photo-grid">${images.map((x,i)=>`<button type="button" class="tm-photo-tile" data-action="tm-photo-open" data-kind="${esc(kind)}" data-id="${esc(x.id)}" title="Lihat foto ${i+1}"><div class="tm-photo-image">${x.data_url?`<img src="${x.data_url}" alt="Foto bukti ${i+1}" loading="lazy">`:`<span data-tm-photo-thumb="${esc(kind)}:${esc(x.id)}">📷</span>`}</div><span class="tm-photo-number">${i+1}</span><small>Foto ${i+1} · ${esc(x.client_captured_at?niceTime(x.client_captured_at):'Tersimpan')}</small></button>`).join('')}
  ${other.map(x=>`<button type="button" class="tm-photo-tile" data-action="tm-photo-open" data-kind="${esc(kind)}" data-id="${esc(x.id)}"><div class="tm-photo-image">📄</div><small>${esc(x.file_name)}</small></button>`).join('')}</div><p class="tm-photo-note">Ketuk foto untuk melihat ukuran penuh. Foto Grid menggabungkan semua gambar di atas menjadi JPG yang dapat dibagikan; foto asli tidak dihapus.</p>`;
 }
-async function tmHydratePhotoGrid(){
- const thumbs=[...document.querySelectorAll('[data-tm-photo-thumb]')];
- for(const el of thumbs){
-  if(!el.isConnected||state.mode!=='cloud'||!state.db)continue;
-  const split=el.dataset.tmPhotoThumb.indexOf(':'),kind=el.dataset.tmPhotoThumb.slice(0,split),id=el.dataset.tmPhotoThumb.slice(split+1);
-  const group=kind==='task'?state.evidence:kind==='shift'?state.shiftProofs:kind==='rack'?state.rackPhotos:state.mapPhotos;
-  const photo=group.find(x=>x.id===id);if(!photo?.object_path)continue;
-  const key=tmPhotoBucket(kind)+':'+photo.object_path;
-  let cached=signedThumbs.get(key);
-  if(!cached||cached.exp<Date.now()){
-   const {data,error}=await state.db.storage.from(tmPhotoBucket(kind)).createSignedUrl(photo.object_path,120);
-   if(error)continue;
-   cached={url:data.signedUrl,exp:Date.now()+95000};signedThumbs.set(key,cached);
-  }
-  if(el.isConnected){const im=document.createElement('img');im.src=cached.url;im.alt='Bukti foto';im.loading='lazy';el.replaceWith(im)}
+function tmHydratePhotoGrid(){
+ thumbObserver?.disconnect();
+ if(!navigator.onLine||!state.workspace||state.offlineSnapshot)return;
+ const elements=[...document.querySelectorAll('[data-tm-photo-thumb],[data-gallery-thumb]')];
+ if(typeof IntersectionObserver!=='function'){for(const node of elements.slice(0,10))loadThumb(node);return}
+ thumbObserver=new IntersectionObserver(entries=>{
+  for(const entry of entries)if(entry.isIntersecting){thumbObserver.unobserve(entry.target);loadThumb(entry.target)}
+ },{rootMargin:'100px'});
+ for(const node of elements)thumbObserver.observe(node);
+}
+async function loadThumb(node){
+ if(!node.isConnected||!state.user)return;
+ const owner=state.user.id;
+ let bucket,path;
+ if(node.dataset.galleryThumb){
+  const item=state.photoReportItems.find(x=>x.id===node.dataset.galleryThumb);
+  bucket=item?.bucket;path=item?.path;
+ }else{
+  const [kind,id]=node.dataset.tmPhotoThumb.split(':');
+  const photos={task:state.evidence,shift:state.shiftProofs,rack:state.rackPhotos,map:state.mapPhotos}[kind];
+  bucket=tmPhotoBucket(kind);path=photos?.find(x=>x.id===id)?.object_path;
  }
+ if(!path)return;
+ const key=bucket+':'+path;
+ try{
+  let data=thumbCache.get(key);
+  if(!data){
+   data=evidenceBlob(bucket,path).then(async blob=>{
+    if(typeof createImageBitmap==='function'){
+     try{
+      const bitmap=await createImageBitmap(blob);
+      try{
+       const ratio=Math.min(1,420/Math.max(bitmap.width,bitmap.height)), canvas=document.createElement('canvas');
+       canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+       canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+       return await new Promise(resolve=>canvas.toBlob(value=>resolve(value||blob),'image/jpeg',.78));
+      }finally{bitmap.close()}
+     }catch{}
+    }
+    return blob;
+   });
+   if(thumbCache.size>=24)thumbCache.delete(thumbCache.keys().next().value);
+   thumbCache.set(key,data);
+  }
+  const blob=await data;
+  if(state.user?.id!==owner||!node.isConnected)return;
+  const url=URL.createObjectURL(blob),img=document.createElement('img');
+  img.alt='Bukti foto';img.decoding='async';
+  img.onload=img.onerror=()=>URL.revokeObjectURL(url);
+  img.src=url;node.replaceWith(img);
+ }catch{thumbCache.delete(key);if(node.isConnected)node.textContent='Foto belum dapat dimuat';}
+}
+async function evidenceBlob(bucket,path){
+ if(!state.gate?.active||state.gate.mustChange||!navigator.onLine)throw Error('Sambungkan internet untuk membuka bukti.');
+ const owner=state.user.id;
+ const {data,error}=await state.db.storage.from(bucket).download(path);
+ if(error)throw error;
+ if(state.user?.id!==owner||!state.gate?.active||state.gate.mustChange)throw Error('Sesi berubah.');
+ return data;
+}
+async function previewEvidence(bucket,path,title){
+ const blob=await evidenceBlob(bucket,path);
+ if(blob.type==='application/pdf'||path.endsWith('.pdf')){downloadRetail(blob,title||'TaskMate-bukti.pdf');return;}
+ if(previewUrl)URL.revokeObjectURL(previewUrl);
+ previewUrl=URL.createObjectURL(blob);
+ state.modal={type:'evidence-preview',title,back:state.modal?.type==='detail'?state.modal:null};
+ render();
+}
+function evidencePreviewModal(){
+ return modalFrame(state.modal.title||'Foto bukti','',`<img class="tm-evidence-preview" src="${esc(previewUrl)}" alt="Foto bukti">`);
 }
 async function tmOpenPhoto(kind,id){
  if(kind==='task')return openProof(id);
@@ -685,75 +744,34 @@ function taskForm(t=null){
 function taskDetail(id){
  const t=state.tasks.find(x=>x.id===id);if(!t)return modalFrame('Tugas tidak ditemukan','', '<p>Tugas sudah dihapus. Tutup jendela ini.</p>');
  const checks=taskChecks(id),proofs=taskProofs(id),p=progress(t),canFinish=!checks.some(x=>!x.is_checked)&&(!t.evidence_required||proofs.length>0);
- const body=`<div class="detail-grid"><div class="detail-cell"><span>Penanggung jawab</span><b>${esc(memberName(t.assignee_id))}</b></div><div class="detail-cell"><span>Status</span><b>${statusNames[t.status]}</b></div><div class="detail-cell"><span>Deadline</span><b style="color:${overdue(t)?'#d95664':'inherit'}">${esc(niceTime(t.due_at))}</b></div><div class="detail-cell"><span>Prioritas</span><b>${priorityNames[t.priority]} · ${esc(t.category)}</b></div></div>${t.description?`<p class="description">${esc(t.description)}</p>`:''}<div class="detail-head"><h3>Checklist pekerjaan <span class="muted small">(${checks.filter(x=>x.is_checked).length}/${checks.length})</span></h3><b class="small" style="color:#4677df">${p}%</b></div><div class="progress-line" style="width:100%;height:8px;margin-bottom:13px"><b style="width:${p}%"></b></div>${checks.map(c=>`<label class="detail-check ${c.is_checked?'checked':''}"><input type="checkbox" data-action="toggle-check" data-id="${esc(c.id)}" ${c.is_checked?'checked':''}><span style="flex:1">${esc(c.title)}</span>${c.is_checked?'<small>✓</small>':''}<button class="icon-btn" style="width:26px;height:26px;font-size:12px" title="Hapus checklist" type="button" data-action="delete-check" data-id="${esc(c.id)}">✕</button></label>`).join('')}${!checks.length?`<p class="small muted" style="margin-bottom:10px">Tambahkan langkah pekerjaan agar bisa dicentang satu per satu.</p>`:''}<form id="add-check" class="add-inline"><input class="field" name="title" required maxlength="200" placeholder="＋ Tambah item checklist"><button class="btn soft" type="submit">Tambah</button></form><div class="detail-head" style="margin-top:25px"><h3>Foto / bukti pengerjaan <span class="muted small">(${proofs.length})</span></h3></div>${tmPhotoGrid('task',id,proofs,t.title)}<button type="button" class="upload-zone" data-action="camera-open" data-kind="task" data-id="${esc(id)}" style="width:100%">📷 &nbsp; Tambah foto bukti · hingga 10 sekaligus</button><label class="upload-zone" style="display:block;margin-top:8px">📄 &nbsp; Lampiran PDF (bukan foto bukti)<input type="file" data-action="upload-proof" data-task="${esc(id)}" accept="application/pdf"></label>${t.evidence_required?'<p class="small" style="margin-top:9px;color:#ca7a1f">⚠ Tugas ini wajib memiliki minimal satu bukti.</p>':''}<div class="status-bar"><button class="btn ghost sm" data-action="edit-task" data-id="${esc(id)}">✎ Edit tugas</button>${canDelete(t)&&proofs.length===0?`<button class="btn danger sm" data-action="delete-task" data-id="${esc(id)}">Hapus</button>`:''}<span style="flex:1"></span>${t.status==='todo'?`<button class="btn soft sm" data-action="status" data-status="doing" data-id="${esc(id)}">Mulai tugas</button>`:''}${t.status==='done'?`<button class="btn outline sm" data-action="status" data-status="doing" data-id="${esc(id)}">Buka kembali</button>`:`<button class="btn primary sm" ${canFinish?'':'disabled title="Lengkapi checklist dan bukti terlebih dahulu"'} data-action="status" data-status="done" data-id="${esc(id)}">✓ Tandai selesai</button>`}</div>${!canFinish&&t.status!=='done'?`<p class="small muted" style="margin-top:9px">Selesaikan semua checklist ${t.evidence_required?'dan upload minimal satu bukti ':''}sebelum menandai selesai.</p>`:''}`;
+ const body=`<div class="detail-grid"><div class="detail-cell"><span>Penanggung jawab</span><b>${esc(memberName(t.assignee_id))}</b></div><div class="detail-cell"><span>Status</span><b>${statusNames[t.status]}</b></div><div class="detail-cell"><span>Deadline</span><b style="color:${overdue(t)?'#d95664':'inherit'}">${esc(niceTime(t.due_at))}</b></div><div class="detail-cell"><span>Prioritas</span><b>${priorityNames[t.priority]} · ${esc(t.category)}</b></div></div>${t.description?`<p class="description">${esc(t.description)}</p>`:''}<div class="detail-head"><h3>Checklist pekerjaan <span class="muted small">(${checks.filter(x=>x.is_checked).length}/${checks.length})</span></h3><b class="small" style="color:#4677df">${p}%</b></div><div class="progress-line" style="width:100%;height:8px;margin-bottom:13px"><b style="width:${p}%"></b></div>${checks.map(c=>`<label class="detail-check ${c.is_checked?'checked':''}"><input type="checkbox" data-action="toggle-check" data-id="${esc(c.id)}" ${c.is_checked?'checked':''}><span style="flex:1">${esc(c.title)}</span>${c.is_checked?'<small>✓</small>':''}<button class="icon-btn" style="width:26px;height:26px;font-size:12px" title="Hapus checklist" type="button" data-action="delete-check" data-id="${esc(c.id)}" ${isAdmin()?'':'hidden'}>✕</button></label>`).join('')}${!checks.length?`<p class="small muted" style="margin-bottom:10px">Tambahkan langkah pekerjaan agar bisa dicentang satu per satu.</p>`:''}<form id="add-check" class="add-inline" ${isAdmin()?'':'hidden'}><input class="field" name="title" required maxlength="200" placeholder="＋ Tambah item checklist"><button class="btn soft" type="submit">Tambah</button></form><div class="detail-head" style="margin-top:25px"><h3>Foto / bukti pengerjaan <span class="muted small">(${proofs.length})</span></h3></div>${tmPhotoGrid('task',id,proofs,t.title)}<button type="button" class="upload-zone" data-action="camera-open" data-kind="task" data-id="${esc(id)}" style="width:100%">📷 &nbsp; Tambah foto bukti · hingga 10 sekaligus</button><label class="upload-zone" style="display:block;margin-top:8px">📄 &nbsp; Lampiran PDF (bukan foto bukti)<input type="file" data-action="upload-proof" data-task="${esc(id)}" accept="application/pdf"></label>${t.evidence_required?'<p class="small" style="margin-top:9px;color:#ca7a1f">⚠ Tugas ini wajib memiliki minimal satu bukti.</p>':''}<div class="status-bar"><button class="btn ghost sm" data-action="edit-task" data-id="${esc(id)}" ${isAdmin()?'':'hidden'}>✎ Edit tugas</button>${canDelete(t)&&proofs.length===0?`<button class="btn danger sm" data-action="delete-task" data-id="${esc(id)}">Hapus</button>`:''}<span style="flex:1"></span>${t.status==='todo'?`<button class="btn soft sm" data-action="status" data-status="doing" data-id="${esc(id)}">Mulai tugas</button>`:''}${t.status==='done'?`<button class="btn outline sm" data-action="status" data-status="doing" data-id="${esc(id)}">Buka kembali</button>`:`<button class="btn primary sm" ${canFinish?'':'disabled title="Lengkapi checklist dan bukti terlebih dahulu"'} data-action="status" data-status="done" data-id="${esc(id)}">✓ Tandai selesai</button>`}</div>${!canFinish&&t.status!=='done'?`<p class="small muted" style="margin-top:9px">Selesaikan semua checklist ${t.evidence_required?'dan upload minimal satu bukti ':''}sebelum menandai selesai.</p>`:''}`;
  return modalFrame(t.title,`Dibuat ${nice(t.created_at)} · ${esc(memberName(t.created_by))}`,body);
 }
-function configModal(){
- const c=config(),file=window.TASKMATE_CONFIG||{};const locked=!!file.supabaseUrl&&!!file.supabaseAnonKey;
- const body=`<div class="notice info"><span>ⓘ</span><span>Masukkan <b>Project URL</b> dan <b>publishable / anon key</b> dari Supabase. Jangan gunakan service_role/secret key.</span></div>${locked?`<p class="small muted">Koneksi diatur dari file <b>config.js</b> yang terpasang pada hosting. Ubah file itu untuk mengganti proyek.</p>`:`<form id="config-form"><div class="form-grp"><label>Supabase Project URL</label><input class="field" name="url" type="url" required value="${esc(c.url)}" placeholder="https://xxxx.supabase.co"></div><div class="form-grp"><label>Supabase publishable / anon key</label><input class="field" name="key" required value="${esc(c.key)}" placeholder="sb_publishable_... atau eyJ..."></div><button class="btn primary block" type="submit">Simpan & hubungkan</button></form>`}<p class="small muted" style="margin-top:15px">Sebelum menghubungkan, jalankan file <b>schema.sql</b> di menu Supabase SQL Editor. Untuk penggunaan beberapa HP, hosting semua file ini di satu alamat HTTPS.</p>${state.mode==='cloud'&&!locked?`<button class="btn danger sm" style="margin-top:15px" data-action="disconnect-cloud">Ganti ke mode demo</button>`:''}`;
- return modalFrame('Hubungkan Supabase','Sinkronisasi tugas, laporan, dan foto dari beberapa HP',body);
-}
-function workspaceModal(){return modalFrame('Gabung / buat tim lain','Akun yang sama bisa bergabung dalam beberapa tim',`<form id="create-workspace"><div class="form-grp"><label>Nama tim baru</label><input class="field" name="name" minlength="2" required placeholder="Tim Lapangan"></div><button class="btn primary block" type="submit">Buat tim</button></form><p class="small muted" style="text-align:center;margin:18px 0">ATAU · Persetujuan admin wajib untuk bergabung</p><form id="join-workspace"><div class="form-grp"><label>Kode undangan</label><input class="field" name="code" required placeholder="8 karakter" style="text-transform:uppercase"></div><button class="btn outline block" type="submit">Gabung tim</button></form>${state.workspaces.length>1?`<div class="detail-head"><h3>Tim yang diikuti</h3></div>${state.workspaces.map(w=>`<button class="btn ${state.workspace?.id===w.id?'primary':'ghost'} sm" style="margin:3px" data-action="switch-workspace" data-id="${esc(w.id)}">${esc(w.name)}</button>`).join('')}`:''}`)}
-function approveLinkModal(){
- const userId=state.modal?.id;
- const member=state.members.find(m=>m.user_id===userId);
- if(!isAdmin()||!member||!['pending','approved'].includes(member.status))return modalFrame('Akun tidak dapat ditautkan','Perbarui daftar anggota terlebih dahulu','<p>Permintaan sudah berubah atau tidak tersedia.</p>');
- if(state.staffLinks.some(l=>l.user_id===userId))return modalFrame('Akun sudah tertaut','', '<p>Akun ini sudah memiliki nama Excel.</p>');
- const available=IMPORTED.staff.filter(p=>!state.staffLinks.some(l=>l.staff_key===p.key));
- const selections=available.map(p=>`<option value="${esc(p.key)}">${esc(p.name)} · ${p.racks.length} rak</option>`).join('');
- return modalFrame('Setujui + Tautkan + Sinkronkan',`Akun: ${memberName(userId)}`,
- `<div class="notice info" style="margin-bottom:14px">Pilih nama karyawan <b>berdasarkan identitas sebenarnya</b>, bukan hanya kemiripan nama. Admin tetap memutuskan penautannya.</div>
- ${available.length?`<form id="approve-link-form">
- <input type="hidden" name="user_id" value="${esc(userId)}">
- <div class="form-grp"><label>Nama sesuai file Excel</label><select class="field" name="staff_key" required>
- <option value="">— Pilih nama karyawan —</option>${selections}</select></div>
- <p class="small muted">Klik Simpan untuk ${member.status==='pending'?'menyetujui akun, ':''}menghubungkan identitas dan membuat jadwal serta nomor rak. Riwayat checklist tidak dihapus.</p>
- <button class="btn primary block" type="submit">✓ ${member.status==='pending'?'Setujui + Tautkan + Sinkronkan':'Tautkan + Sinkronkan'}</button>
- </form>`:'<p>Semua nama Excel telah ditautkan. Impor Excel lebih dulu bila ada karyawan baru.</p>'}
- ${member.status==='pending'?`<button class="btn outline block" style="margin-top:12px" type="button" data-action="approve-without-link" data-id="${esc(userId)}">Setujui saja (tautkan nanti)</button>`:''}`);
-}
-async function approveLink(form){
- if(state.mode!=='cloud'||!isAdmin()||!state.workspace)throw new Error('Hanya admin tim yang bisa menautkan akun.');
- const fd=new FormData(form),userId=String(fd.get('user_id')||''),key=String(fd.get('staff_key')||'');
- const member=state.members.find(m=>m.user_id===userId),person=IMPORTED.staff.find(p=>p.key===key);
- if(!member||!['pending','approved'].includes(member.status)||!person)throw new Error('Pilih akun dan nama Excel yang valid.');
- if(state.staffLinks.some(l=>l.user_id===userId||l.staff_key===key))throw new Error('Akun atau nama Excel sudah tertaut.');
- if(!confirm(`Pastikan identitas berikut benar:\nAkun login: ${memberName(userId)}\nNama Excel: ${person.name}\nRak: ${person.racks.length}\n\nLanjutkan ${member.status==='pending'?'persetujuan, ':''}penautan dan sinkronisasi?`))return;
- const {data,error}=await state.db.rpc('approve_and_link_imported_staff',{
-  p_workspace:state.workspace.id,p_user:userId,p_staff_key:key
- });
- if(error)throw error;
- state.modal=null;
- await refreshCloud();
- notify(`${data?.staff_name||person.name} berhasil ditautkan · ${data?.racks??person.racks.length} rak · ${data?.scheduled_shifts??0} jadwal tersinkron.`);
-}
-async function manageMember(userId,action){
- if(state.mode!=='cloud'||!state.workspace||!isAdmin())throw new Error('Hanya admin tim yang boleh mengelola akun.');
- const member=state.members.find(m=>m.user_id===userId);
- const labels={approve:'menyetujui',reject:'menolak',disable:'menonaktifkan',reactivate:'mengaktifkan kembali',promote:'menjadikan admin',demote:'menjadikan karyawan'};
- if(!member||!labels[action])throw new Error('Tindakan tidak valid.');
- const name=memberName(userId);
- if(!confirm(`Yakin ingin ${labels[action]} akun ${name}?`))return;
- const {error}=await state.db.rpc('manage_workspace_member',{p_workspace:state.workspace.id,p_user:userId,p_action:action});
- if(error)throw error;
- await refreshCloud();notify(`Akun ${name} berhasil diperbarui.`);
-}
-function modalHtml(){if(!state.modal)return '';if(state.modal.type==='task')return taskForm(state.modal.id?state.tasks.find(t=>t.id===state.modal.id):null);if(state.modal.type==='detail')return taskDetail(state.modal.id);if(state.modal.type==='config')return configModal();if(state.modal.type==='workspace')return workspaceModal();if(state.modal.type==='approve-link')return approveLinkModal();if(state.modal.type==='shift-point')return shiftPointForm(state.modal.id||null);return ''}
+
+
+
+function modalHtml(){if(!state.modal)return '';if(state.modal.type==='evidence-preview')return evidencePreviewModal();if(state.modal.type==='employee')return employeeForm(getProfile(state.modal.id));if(state.modal.type==='credentials')return credentialsModal();if(state.modal.type==='password')return passwordModal();if(state.modal.type==='task')return taskForm(state.modal.id?state.tasks.find(t=>t.id===state.modal.id):null);if(state.modal.type==='detail')return taskDetail(state.modal.id);if(state.modal.type==='shift-point')return shiftPointForm(state.modal.id||null);return ''}
 function modal(type,id){state.modal={type,id};render()}
-function closeModal(){state.modal=null;render()}
-async function afterMutation(){if(state.mode==='demo'){persistDemo();render();checkReminders()}else await refreshCloud()}
+function closeModal(){
+ const back=state.modal?.back||null;
+ if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+ state.modal=back;state.credentials=null;render();
+}
+async function afterMutation(){await refreshCloud()}
 async function saveTask(form){
- const fd=new FormData(form),payload={title:String(fd.get('title')||'').trim(),description:String(fd.get('description')||'').trim(),category:String(fd.get('category')||'Operasional').trim()||'Umum',priority:fd.get('priority'),assignee_id:fd.get('assignee_id')||null,due_at:fd.get('due_at')?new Date(fd.get('due_at')).toISOString():null,evidence_required:fd.get('evidence_required')==='on'};
- if(payload.title.length<2){notify('Nama tugas minimal 2 karakter',true);return}
- const edit=state.modal?.id;
- if(state.mode==='demo'){
-  if(edit){const t=state.tasks.find(x=>x.id===edit);Object.assign(t,payload,{updated_at:new Date().toISOString()});}
-  else state.tasks.unshift({id:uid(),workspace_id:state.workspace.id,created_by:state.user.id,created_at:new Date().toISOString(),updated_at:new Date().toISOString(),status:'todo',completed_at:null,...payload});
- }else{
-  const q=edit?state.db.from('tasks').update(payload).eq('id',edit):state.db.from('tasks').insert({workspace_id:state.workspace.id,created_by:state.user.id,...payload});
-  const {error}=await q;if(error)throw error;
- }
- state.modal=edit?{type:'detail',id:edit}:null;await afterMutation();notify(edit?'Tugas diperbarui':'Tugas baru berhasil dibuat');
+ if(!isAdmin())throw Error('Akses Admin diperlukan.');
+ const data=new FormData(form), edit=!!state.modal?.id;
+ const existing=state.tasks.find(t=>t.id===state.modal?.id);
+ const title=String(data.get('title')||'').trim();
+ if(title.length<2)throw Error('Nama tugas minimal 2 karakter.');
+ const payload={
+  target:existing?.id||crypto.randomUUID(),edit,version:existing?.updated_at||null,title,label:title,
+  description:String(data.get('description')||'').trim(),category:String(data.get('category')||'Operasional').trim()||'Operasional',
+  priority:data.get('priority'),assignee_id:data.get('assignee_id')||null,
+  due_at:data.get('due_at')?new Date(data.get('due_at')+ '+07:00').toISOString():null,evidence_required:data.get('evidence_required')==='on',
+ };
+ await queueOperation('task-save',payload);
+ closeModal();notify('Tugas masuk antrean sinkronisasi.');
 }
 async function addCheck(form){const title=String(new FormData(form).get('title')||'').trim();if(!title)return;const tid=state.modal?.id;
  const item={task_id:tid,title,position:taskChecks(tid).length+1,is_checked:false};
@@ -761,24 +779,26 @@ async function addCheck(form){const title=String(new FormData(form).get('title')
  await afterMutation();notify('Checklist ditambahkan');
 }
 async function toggleCheck(id,checked){
- const obj={is_checked:checked,checked_by:checked?state.user.id:null,checked_at:checked?new Date().toISOString():null};
- if(state.mode==='demo'){Object.assign(state.checks.find(x=>x.id===id),obj)}else{const {error}=await state.db.from('task_checklists').update(obj).eq('id',id);if(error)throw error}
- await afterMutation();
+ const item=state.checks.find(x=>x.id===id);
+ if(!item)return;
+ await queueOperation('task-check',{target:id,checked,version:item.updated_at,label:item.title});
+ render();notify('Checklist masuk antrean sinkronisasi.');
 }
 async function deleteCheck(id){if(state.mode==='demo')state.checks=state.checks.filter(c=>c.id!==id);else{const {error}=await state.db.from('task_checklists').delete().eq('id',id);if(error)throw error}await afterMutation()}
 async function updateStatus(id,status){
- const t=state.tasks.find(t=>t.id===id);if(status==='done'&&(taskChecks(id).some(x=>!x.is_checked)||(t.evidence_required&&!taskProofs(id).length))){notify('Lengkapi checklist dan bukti yang diwajibkan.',true);return}
- if(state.mode==='demo'){t.status=status;t.completed_at=status==='done'?new Date().toISOString():null;t.updated_at=new Date().toISOString()}else{const {error}=await state.db.from('tasks').update({status}).eq('id',id);if(error)throw error}
- await afterMutation();notify(status==='done'?'Pekerjaan ditandai selesai':'Status tugas diperbarui');
+ const task=state.tasks.find(x=>x.id===id);
+ if(!task||!Object.hasOwn(statusNames,status))return;
+ await queueOperation('task-status',{target:id,status,version:task.updated_at,label:task.title});
+ notify('Status masuk antrean sinkronisasi.');
 }
 async function deleteTask(id){const t=state.tasks.find(x=>x.id===id);if(!t||!canDelete(t))return;if(taskProofs(id).length){notify('Tugas dengan bukti tidak bisa dihapus dari aplikasi.',true);return}if(!confirm('Hapus tugas ini beserta semua checklist-nya?'))return;
  if(state.mode==='demo'){state.tasks=state.tasks.filter(x=>x.id!==id);state.checks=state.checks.filter(x=>x.task_id!==id)}else{const {error}=await state.db.from('tasks').delete().eq('id',id);if(error)throw error}
  state.modal=null;await afterMutation();notify('Tugas dihapus');
 }
-function fileAsDataURL(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)})}
+
 function stampDateTimeParts(now=new Date()){
- const pad=n=>String(n).padStart(2,'0');
- return {date:`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`,time:`${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`};
+ const fields=Object.fromEntries(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
+ return {date:fields.year+'-'+fields.month+'-'+fields.day,time:fields.hour+':'+fields.minute+':'+fields.second};
 }
 function shiftItemTitle(key,s=state.shiftNumber){
  for(const area of shiftAreasFor(s)){for(const item of area.items){if(item[0]===key)return item[1];}}
@@ -797,10 +817,10 @@ function buildWatermarkMeta(meta={}){
  return {line1,line2,line3,date:parts.date,time:parts.time,stampedAt:now.toISOString()};
 }
 function watermarkedImage(file,meta={}){return new Promise((resolve,reject)=>{
- const reader=new FileReader();
- reader.onload=()=>{
-  const im=new Image();
+ const fileUrl=URL.createObjectURL(file);
+ const im=new Image();
   im.onload=()=>{
+   URL.revokeObjectURL(fileUrl);
    try{
     const max=meta.maxDim||1600,scale=Math.min(1,max/Math.max(im.width,im.height));
     const c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));
@@ -819,17 +839,14 @@ function watermarkedImage(file,meta={}){return new Promise((resolve,reject)=>{
     lines.forEach((line,i)=>{ctx.fillText(line,x+pad,y+pad+base+i*lineH)});
     c.toBlob(blob=>{
       if(!blob){reject(new Error('Gagal membuat watermark foto.'));return}
-      resolve({blob,dataUrl:c.toDataURL('image/jpeg',0.82),mimeType:'image/jpeg',fileName:(file.name||'foto').replace(/\.[a-zA-Z0-9]+$/,'')+'-wm.jpg',watermark:wm});
+      resolve({blob,mimeType:'image/jpeg',fileName:(file.name||'foto').replace(/\.[a-zA-Z0-9]+$/,'')+'-wm.jpg',watermark:wm});
     },'image/jpeg',0.82);
    }catch(err){reject(err)}
   };
-  im.onerror=()=>reject(new Error('Foto tidak bisa dibaca untuk diberi timestamp.'));
-  im.src=reader.result;
- };
- reader.onerror=()=>reject(new Error('Foto gagal dibaca.'));
- reader.readAsDataURL(file);
+  im.onerror=()=>{URL.revokeObjectURL(fileUrl);reject(new Error('Foto tidak bisa dibaca untuk diberi timestamp.'))};
+  im.src=fileUrl;
 })}
-function compressedImage(file,meta={}){return watermarkedImage(file,meta).then(x=>x.dataUrl)}
+
 
 // TaskMate v7: foto bukti melalui getUserMedia, BUKAN galeri / input type=file.
 // Tetap tidak dapat memberikan bukti kriptografis bahwa kamera fisik tidak disimulasikan.
@@ -879,7 +896,7 @@ function cameraError(message){
  const e=document.getElementById('tmcam-error');
  if(e){e.textContent=message;e.hidden=false}
 }
-function validateCameraTarget(kind,id){
+function validateCameraTarget(kind,id,noteOverride){
  if(!['rack','map','shift','task'].includes(kind)||!id)throw new Error('Item pekerjaan tidak dikenali.');
  if(kind==='task'){
   if(!state.tasks.some(t=>t.id===id))throw new Error('Tugas tidak ditemukan');return;
@@ -893,16 +910,16 @@ function validateCameraTarget(kind,id){
  if(kind==='map'){
   if(!shiftScheduled().some(x=>x.user_id===id))throw new Error('Petugas tidak terjadwal pada shift.');
   if(state.mode==='cloud'&&!isAdmin()&&state.user?.id!==id)throw new Error('Hanya petugas bersangkutan yang boleh memfoto.');
-  const note=activeCamera?.kind==='map'&&activeCamera.id===id?activeCamera.mapNote:document.querySelector(`[data-map-note="${id}"]`)?.value.trim();
+  const note=noteOverride?.trim()||(activeCamera?.kind==='map'&&activeCamera.id===id?activeCamera.mapNote:document.querySelector(`[data-map-note="${id}"]`)?.value.trim());
   if(!note||note.length<2)throw new Error('Isi rak yang dikerjakan sebelum membuka kamera.');
  }
  if(kind==='shift'&&!shiftItemsFor(state.shiftNumber).some(x=>x[0]===id))throw new Error('Pekerjaan tidak termasuk dalam shift.');
 }
-async function openCamera(kind,id){
- validateCameraTarget(kind,id);
+async function openCamera(kind,id,noteOverride){
+ validateCameraTarget(kind,id,noteOverride);
  if(activeCamera)closeCamera();
  const chosenShift=state.shiftNumber,chosenDate=cleanShiftDate();
- activeCamera={kind,id,mapNote:kind==='map'?document.querySelector(`[data-map-note="${id}"]`)?.value.trim():null,shift:chosenShift,workDate:chosenDate,stream:null,photo:null,photos:[],capturedAt:null,crop:null,imageUrl:null,busy:false};
+ activeCamera={kind,id,mapNote:kind==='map'?(noteOverride?.trim()||document.querySelector(`[data-map-note="${id}"]`)?.value.trim()):null,shift:chosenShift,workDate:chosenDate,stream:null,photo:null,photos:[],capturedAt:null,crop:null,imageUrl:null,busy:false};
  document.body.classList.add('tmcam-open');
  const overlay=document.createElement('section');overlay.id='taskmate-camera-layer';overlay.className='tmcam-layer';
  overlay.innerHTML=`<div class="tmcam-dialog" role="dialog" aria-modal="true" aria-label="Ambil bukti foto">
@@ -1041,10 +1058,10 @@ async function resetCamera(){
 }
 async function submitCameraProof(){
  const ss=activeCamera;if(!ss||ss.busy||!tmCamCount(ss))return;
- if(state.mode==='cloud'&&!navigator.onLine)throw Error('Offline. Foto tetap dalam antrean; coba kembali saat jaringan tersedia.');
+ 
  validateCameraTarget(ss.kind,ss.id);
  if(ss.kind!=='task'&&(ss.shift!==state.shiftNumber||ss.workDate!==cleanShiftDate()))throw new Error('Jadwal shift berubah. Periksa ulang sebelum menyimpan foto.');
- ss.busy=true;const btn=document.querySelector('[data-cam="send"]');if(btn){btn.disabled=true;btn.textContent='Mengunggah foto…'}
+ ss.busy=true;const btn=document.querySelector('[data-cam="send"]');if(btn){btn.disabled=true;btn.textContent='Menyimpan antrean…'}
  let added=0;
  try{
   // Foto yang sudah ada di antrean ditangani satu per satu agar timestamp setiap jepretan tetap benar.
@@ -1065,44 +1082,24 @@ async function submitCameraProof(){
    else await uploadProof([file],ss.id,when);
    added++;
   }
-  closeCamera();notify('✓ '+added+' foto berhasil disimpan dengan waktu masing-masing.');
+  closeCamera();notify(added+' foto masuk antrean. Cek konfirmasi server pada status sinkronisasi.');
  }catch(error){
   ss.busy=false;tmCamQueueUI();
   if(btn){btn.disabled=false;btn.textContent='✓ Simpan Semua ('+tmCamCount(ss)+')'}
-  cameraError('Berhasil menyimpan '+added+' foto. Sisa foto tetap di antrean. '+errMessage(error));
+  cameraError(added+' foto masuk antrean. Simpan kembali foto yang tersisa. '+errMessage(error));
   throw error;
  }
 }
 
 async function uploadProof(files,tid,capturedAt=null){
- if([...files].some(f=>f.type.startsWith('image/'))&&!(capturedAt instanceof Date))throw new Error('Foto bukti wajib dari kamera aplikasi.');
- const valid=['image/jpeg','image/png','image/webp','image/heic','application/pdf'];let added=0;
- const task=state.tasks.find(x=>x.id===tid);
- for(const file of [...files]){
-  if(!valid.includes(file.type)){notify('Gunakan JPG, PNG, WebP, HEIC, atau PDF',true);continue}
-  if(file.size>10*1024*1024){notify(`File ${file.name} lebih dari 10 MB`,true);continue}
-  const isImage=file.type.startsWith('image/')&&file.type!=='image/heic';
-  const meta={userName:currentUserName(),itemLabel:task?.title||'Bukti tugas',areaLabel:task?.category||'Tugas',now:capturedAt||new Date()};
-  if(state.mode==='demo'){
-   if(!isImage){notify('Demo mendukung foto JPG/PNG/WebP saja; hubungkan cloud untuk PDF.',true);continue}
-   const stamped=await watermarkedImage(file,meta);
-   state.evidence.push({id:uid(),task_id:tid,uploaded_by:state.user.id,file_name:stamped.fileName,mime_type:'image/jpeg',object_path:'',data_url:stamped.dataUrl,client_captured_at:capturedAt.toISOString(),created_at:new Date().toISOString()});added++;
-  }else{
-   const payload=isImage?await watermarkedImage(file,meta):{blob:file,mimeType:file.type,fileName:file.name};
-   const original=(payload.fileName||file.name).replace(/[^a-zA-Z0-9.\-_]/g,'_').slice(-90),path=`${state.workspace.id}/${tid}/${uid()}-${original}`;
-   const upload=await state.db.storage.from('task-evidence').upload(path,payload.blob,{contentType:payload.mimeType,upsert:false});if(upload.error)throw upload.error;
-   const {error}=await state.db.from('task_evidence').insert({task_id:tid,uploaded_by:state.user.id,object_path:path,file_name:payload.fileName||file.name,mime_type:payload.mimeType||file.type,client_captured_at:isImage?capturedAt.toISOString():null});
-   if(error){await state.db.storage.from('task-evidence').remove([path]);throw error}added++;
-  }
- }
- if(added){await afterMutation();notify(`${added} bukti berhasil diunggah${files.length?' dengan timestamp':''}`)}
+ const task=state.tasks.find(t=>t.id===tid);
+ if(!task)throw Error('Pekerjaan tidak ditemukan.');
+ const meta={userName:currentUserName(),itemLabel:task.title,areaLabel:'Tugas umum',now:capturedAt};
+ await photoOperation('task-photo',files,{target:tid,label:task.title},capturedAt,meta);
 }
-async function openProof(id){const proof=state.evidence.find(x=>x.id===id);if(!proof)return;
- if(state.mode==='demo'){if(proof.data_url)window.open(proof.data_url,'_blank');return}
- const tab=window.open('about:blank','_blank');
- const {data,error}=await state.db.storage.from('task-evidence').createSignedUrl(proof.object_path,120);
- if(error){tab?.close();throw error}
- if(tab)tab.location.href=data.signedUrl;else{const a=document.createElement('a');a.href=data.signedUrl;a.target='_blank';a.rel='noopener';a.click()}
+async function openProof(id){
+ const photo=state.evidence.find(x=>x.id===id);
+ if(photo)await previewEvidence('task-evidence',photo.object_path,photo.file_name);
 }
 function reportText(){const arr=reportItems();return `LAPORAN PEKERJAAN • ${state.workspace.name}\nPeriode: ${state.reportRange==='today'?'Hari ini':state.reportRange==='week'?'7 hari terakhir':'30 hari terakhir'}\nTanggal rekap: ${dayLabel()}\nTotal: ${arr.length} | Selesai: ${arr.filter(x=>x.status==='done').length} | Terlambat: ${arr.filter(overdue).length}\n\n`+arr.map((t,i)=>`${i+1}. ${t.title}\n   PJ: ${memberName(t.assignee_id)}\n   Deadline: ${niceTime(t.due_at)}\n   Checklist: ${taskChecks(t.id).filter(c=>c.is_checked).length}/${taskChecks(t.id).length} | Bukti: ${taskProofs(t.id).length} | ${statusNames[t.status]}`).join('\n\n')}
 function exportCSV(){const arr=reportItems();const rows=[['Tugas','Penanggung Jawab','Prioritas','Status','Deadline','Checklist Selesai','Total Checklist','Jumlah Bukti','Dibuat','Diselesaikan'],...arr.map(t=>[t.title,memberName(t.assignee_id),priorityNames[t.priority],statusNames[t.status],niceTime(t.due_at),taskChecks(t.id).filter(x=>x.is_checked).length,taskChecks(t.id).length,taskProofs(t.id).length,niceTime(t.created_at),niceTime(t.completed_at)])];
@@ -1122,7 +1119,17 @@ document.addEventListener('click',async e=>{
  const target=e.target.closest('[data-action]');if(!target)return;
  const a=target.dataset.action,id=target.dataset.id;
  try{
- if(a==='personal-theme'){
+ if(a==='password-visibility'){const input=target.parentElement.querySelector('input');const visible=input.type==='password';input.type=visible?'text':'password';target.textContent=visible?'Sembunyikan':'Tampilkan';target.setAttribute('aria-pressed',String(visible));}
+ else if(a==='employee-new'&&isAdmin())modal('employee');
+ else if(a==='employee-edit'&&isAdmin())modal('employee',id);
+ else if(a==='employee-reset')await employeeAction(id,'reset');
+ else if(a==='employee-toggle')await employeeAction(id,getProfile(id)?.active?'deactivate':'activate');
+ else if(a==='export-performance')await exportPerformance();
+ else if(a==='gallery-download')await downloadGallery(id);
+ else if(a==='open-password'){resetPasswordModal();}
+ else if(a==='show-queue'){state.queueOpen=true;state.tab='settings';state.modal=null;render();document.querySelector('.tm-queue-menu')?.scrollIntoView({block:'center'});}
+ else if(a==='retry-item'||a==='discard-item'){const x=queueItems.find(row=>row.id===id);if(!x)return;if(a==='discard-item'&&!x.blob)await local.remove(x.owner,x.id);else if(a==='retry-item'&&x.status==='failed')await local.put({...x,status:'waiting',error:''});await readQueue();queueLater();}
+ else if(a==='personal-theme'){
   const choice=String(target.dataset.theme||'');
   if(!PERSONAL_THEMES.some(t=>t.id===choice))throw new Error('Tema tidak tersedia');
   try{localStorage.setItem(personalThemeKey(),choice)}catch{throw new Error('Penyimpanan tema pada HP ini tidak tersedia')}
@@ -1134,36 +1141,27 @@ document.addEventListener('click',async e=>{
   try{localStorage.setItem(personalShapeKey(),shape)}catch{throw new Error('Tidak dapat menyimpan bentuk kartu di perangkat ini')}
   applyPersonalTheme();render();notify(shape==='neo'?'Bentuk Folder 3D aktif':'Bentuk kartu halus aktif');
  }
- else if(a==='tab'){state.tab=target.dataset.tab;state.modal=null;state.search='';render();window.scrollTo(0,0);if(state.tab==='reports'&&state.mode==='cloud'&&state.workspace&&!state.photoReportLoaded&&!state.photoReportBusy)await loadPhotoReport()}
+ else if(a==='tab'){if(target.dataset.tab==='team'&&!isAdmin())return;state.tab=target.dataset.tab;state.modal=null;state.credentials=null;state.search='';if(state.tab==='reports')state.performanceLoading=true;render();window.scrollTo(0,0);if(state.tab==='home')await refreshDashboard();if(state.tab==='reports')await Promise.all([loadPerformance(),!state.photoReportLoaded&&!state.photoReportBusy&&navigator.onLine?loadPhotoReport():null]);}
  else if(a==='filter'){state.filter=target.dataset.filter;render()}
- else if(a==='report-range'){state.reportRange=target.dataset.value;render()}
- else if(a==='camera-open'){await openCamera(target.dataset.kind,id)}
- else if(a==='new-task'){modal('task')}
+ else if(a==='report-range'){state.reportRange=target.dataset.value;state.performanceLoading=true;render();await loadPerformance()}
+ else if(a==='camera-open'){let note;if(target.dataset.prompt==='rack'){note=prompt('Masukkan kode atau nama rak yang dikerjakan.');if(note===null)return;}await openCamera(target.dataset.kind,id,note)}
+ else if(a==='new-task'&&isAdmin()){modal('task')}
  else if(a==='detail'){modal('detail',id)}
- else if(a==='edit-task'){modal('task',id)}
+ else if(a==='edit-task'&&isAdmin()){modal('task',id)}
  else if(a==='close-modal'){closeModal()}
  else if(a==='close-overlay'&&e.target===target){closeModal()}
- else if(a==='open-config'){modal('config')}
- else if(a==='open-workspace'){modal('workspace')}
- else if(a==='refresh-requests'){await loadAll();notify('Status permintaan sudah diperbarui')}
- else if(a==='approve-link-open'){modal('approve-link',id)}
- else if(a==='approve-without-link'){state.modal=null;await manageMember(id,'approve')}
- else if(a==='manage-member'){await manageMember(id,target.dataset.memberAction)}
+ else if(a==='refresh-requests'){await loadAll()}
  else if(a==='status'){await updateStatus(id,target.dataset.status)}
  else if(a==='delete-check'){await deleteCheck(id)}
  else if(a==='delete-task'){await deleteTask(id)}
  else if(a==='open-proof'){await openProof(id)}
  else if(a==='tm-photo-open'){await tmOpenPhoto(target.dataset.kind,id)}
  else if(a==='tm-collage'){await tmExportCollage(target.dataset.kind,id,target)}
- else if(a==='copy-code'){await copyText(state.workspace.invite_code)}
  else if(a==='copy-report'){await copyText(reportText())}
  else if(a==='export-csv'){exportCSV()}
  else if(a==='photo-report-load'){await loadPhotoReport()}
  else if(a==='photo-report-open'){await openPhotoReportFile(id)}
  else if(a==='photo-report-pdf'){await exportPhotoReportPdf()}
- else if(a==='auth-tab'){state.authTab=target.dataset.tab;render()}
- else if(a==='forgot-pass'){if(state.mode!=='cloud')return;const email=prompt('Masukkan email untuk tautan reset password:');if(email){const {error}=await state.db.auth.resetPasswordForEmail(email.trim());if(error)throw error;notify('Jika email terdaftar, tautan reset akan dikirim.')}}
- else if(a==='demo-mode'){state.mode='demo';state.user={id:'demo-me'};state.notice='';setDemo();render()}
  else if(a==='tm-schedule-delete-one'){
   const f=document.getElementById('tm-schedule-form');if(!f)return;
   await editImportedSchedule(f.elements.staff_key.value,f.elements.day.value,null);
@@ -1172,7 +1170,7 @@ document.addEventListener('click',async e=>{
  else if(a==='presence-refresh'){await refreshPresence(true);if(state.presenceError)notify('Status online belum bisa dimuat. Periksa koneksi.',true)}
  else if(a==='shift-today'){state.shiftDate=localDay();state.shiftView='mine';await loadShiftCloud();render()}
  else if(a==='shift-select'||a==='shift-go'){state.shiftNumber=Number(target.dataset.shift);state.tab='shift';state.shiftFilter='all';state.shiftView='mine';
- if(state.shiftNumber===3){const t=new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Jakarta'}));if(t.getHours()<7&&state.shiftDate===localDay()){t.setDate(t.getDate()-1);state.shiftDate=localDay(t);await loadShiftCloud()}}render();window.scrollTo(0,0)}
+ render();window.scrollTo(0,0)}
  else if(a==='shift-filter'){state.shiftFilter=target.dataset.filter;render()}
  else if(a==='shift-view'){const view=target.dataset.view;if(view!=='mine'&&view!=='team')throw new Error('Tampilan tidak tersedia');if(view==='team'&&!canMonitorShift())throw new Error('Hanya Admin Tim atau Admin Shift dapat memantau semua tugas');state.shiftView=view;state.shiftFilter='all';render();}
  else if(a==='shift-assignment-toggle'){
@@ -1188,6 +1186,8 @@ document.addEventListener('click',async e=>{
   const pill=target.querySelector('.tm-shift-assignment-pill');
   if(pill)pill.innerHTML=`${open?'Tutup':'Buka'} <span aria-hidden="true" class="tm-shift-assignment-chevron">▾</span>`;
  }
+ else if(a==='shift-jump'){const panel=document.getElementById(id);if(panel)panel.scrollIntoView({block:'start'});else notify('Pekerjaan ini belum tampil pada filter shift.',true);}
+ else if(a==='assign-pics-auto'){if(!isAdmin())return;const s=state.shiftNumber;const keys=shiftItemsFor(s).map(([key])=>key).filter(key=>!protectedShiftPoints.has(key));const r=await state.db.rpc('tm_assign_open_pics',{p_workspace:state.workspace.id,p_day:cleanShiftDate(),p_shift:s,p_items:keys});if(r.error)throw r.error;await afterShiftMutation();notify(r.data+' PIC ditugaskan.');}
  else if(a==='shift-point-toggle'){state.showTaskManager=!state.showTaskManager;render()}
  else if(a==='shift-point-add'){modal('shift-point')}
  else if(a==='shift-point-edit'){modal('shift-point',id)}
@@ -1197,7 +1197,7 @@ document.addEventListener('click',async e=>{
  else if(a==='v4-sync-import'){await syncImported()}
  else if(a==='shift-rack-add-toggle'){state.showRackForm=!state.showRackForm;render()}
  else if(a==='shift-rack-deactivate'){await deactivateRack(id)}
- else if(a==='shift-prev'||a==='shift-next'){const d=new Date(state.shiftDate+'T12:00:00');d.setDate(d.getDate()+(a==='shift-next'?1:-1));state.shiftDate=localDay(d);state.shiftView='mine';await loadShiftCloud();render()}
+ else if(a==='shift-prev'||a==='shift-next'){state.shiftDate=dayOffset(state.shiftDate,a==='shift-next'?1:-1);state.shiftView='mine';await loadShiftCloud();render()}
  else if(a==='shift-open-proof'){await openShiftProof(id)}
  else if(a==='extra-open'){await openExtraProof(target.dataset.kind,id)}
  else if(a==='shift-remove-roster'){await removeShiftRoster(id)}
@@ -1206,17 +1206,26 @@ document.addEventListener('click',async e=>{
  else if(a==='shift-export'){exportShiftCSV()}
  else if(a==='shift-save-note'){await saveShiftNote(id,document.querySelector(`[data-shift-note="${id}"]`)?.value)}
  else if(a==='notifications'){if(window.TASKMATE_NATIVE_APP){await enableShiftPush();return}if(typeof Notification==='undefined'){notify('Browser ini tidak mendukung notifikasi.',true);return}const p=await Notification.requestPermission();notify(p==='granted'?'Pengingat browser aktif ketika aplikasi terbuka':'Izin notifikasi belum diberikan',p!=='granted');checkReminders()}
- else if(a==='logout'){if(!confirm('Keluar dari akun TaskMate?'))return;if(window.TASKMATE_NATIVE_APP)await tmNativeClearReminders();unsubscribe();const {error}=await state.db.auth.signOut();if(error)throw error;state.user=null;state.workspace=null;state.modal=null;render()}
- else if(a==='disconnect-cloud'){if(!confirm('Lepas koneksi Supabase pada HP ini? Data online tidak akan terhapus.'))return;unsubscribe();await state.db.auth.signOut().catch(()=>{});localStorage.removeItem('taskmate-cloud-config');if(window.TASKMATE_CONFIG?.supabaseUrl){notify('Konfigurasi ditetapkan di config.js. Ubah file di hosting untuk memutus koneksi.',true);return}location.reload()}
- else if(a==='reset-demo'){if(confirm('Hapus seluruh data demo pada perangkat ini?')){localStorage.removeItem('taskmate-demo-v1');localStorage.removeItem(shiftCacheKey());setDemo();render();notify('Demo direset')}}
+ else if(a==='logout'){
+  if(!confirm('Keluar dari akun TaskMate?'))return;
+  const owner=state.user?.id;
+  if(window.TASKMATE_NATIVE_APP)await tmNativeClearReminders();
+  const {error}=await state.db.auth.signOut({scope:'local'});
+  if(owner)await local.removeSnapshot(owner).catch(()=>{});
+  resetUserData();state.user=null;render();
+  if(error){state.db.auth.stopAutoRefresh();localStorage.removeItem(AUTH_STORAGE_KEY);localStorage.removeItem(AUTH_STORAGE_KEY+'-code-verifier');location.reload();}
+ }
  else if(a==='switch-workspace'){if(window.TASKMATE_NATIVE_APP)await tmNativeClearReminders();localStorage.setItem('taskmate-current-workspace',id);state.modal=null;await loadAll()}
  }catch(err){showError(err)}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&activeCamera){if(activeCamera.busy)return;if(tmCamCount()&&!confirm('Buang foto yang belum disimpan?'))return;closeCamera();return}if(e.key==='Escape'&&state.modal)closeModal();if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-action="detail"],[data-action="open-proof"]')){e.preventDefault();e.target.click()}});
-document.addEventListener('input',e=>{if(e.target.id==='photo-report-search'){const q=e.target.value;state.photoReportSearch=q;const box=document.querySelector('.photo-report-grid');const all=state.photoReportItems;const match=photoReportFiltered();if(box){const permitted=new Set(match.map(x=>x.id));for(const node of box.querySelectorAll('.photo-report-card'))node.hidden=!permitted.has(node.dataset.photoId||'');}return}if(e.target.id==='task-search'){const pos=e.target.selectionStart;state.search=e.target.value;const matching=state.tasks.filter(t=>(state.filter==='all'||(state.filter==='mine'?t.assignee_id===state.user.id:state.filter==='late'?overdue(t):t.status===state.filter))&&(state.priority==='all'||t.priority===state.priority)&&(!state.search||(`${t.title} ${t.description} ${memberName(t.assignee_id)}`).toLowerCase().includes(state.search.toLowerCase())));$('#task-list').innerHTML=matching.length?matching.map(taskCard).join(''):empty('🔎','Tugas tidak ditemukan','Coba kata kunci lain.');}});
+document.addEventListener('input',e=>{if(e.target.id==='employee-query'){state.employeeQuery=e.target.value;$('#employee-list').innerHTML=employeeList();return;}if(e.target.id==='photo-report-search'){const q=e.target.value;state.photoReportSearch=q;const box=document.querySelector('.photo-report-grid');const all=state.photoReportItems;const match=photoReportFiltered();if(box){const permitted=new Set(match.map(x=>x.id));for(const node of box.querySelectorAll('.photo-report-card'))node.hidden=!permitted.has(node.dataset.photoId||'');}return}if(e.target.id==='task-search'){const pos=e.target.selectionStart;state.search=e.target.value;const matching=state.tasks.filter(t=>(state.filter==='all'||(state.filter==='mine'?t.assignee_id===state.user.id:state.filter==='late'?overdue(t):t.status===state.filter))&&(state.priority==='all'||t.priority===state.priority)&&(!state.search||(`${t.title} ${t.description} ${memberName(t.assignee_id)}`).toLowerCase().includes(state.search.toLowerCase())));$('#task-list').innerHTML=matching.length?matching.map(taskCard).join(''):empty('🔎','Tugas tidak ditemukan','Coba kata kunci lain.');}});
 document.addEventListener('change',async e=>{
  try{
- if(e.target.id==='private-roster-import'){await importPrivateRoster(e.target.files?.[0]);e.target.value='';}
+ if(e.target.id==='employee-excel'){const file=e.target.files?.[0];e.target.value='';await employeeImport(file);}
+ else if(e.target.id==='dashboard-date'){state.dashboardDate=e.target.value||localDay();state.dashboardLoading=true;render();await refreshDashboard(true);}
+ else if(e.target.id==='dashboard-person'||e.target.id==='dashboard-shift'){state[e.target.id==='dashboard-person'?'dashboardPerson':'dashboardShift']=e.target.value;render();}
+ else if(e.target.id==='private-roster-import'){await importPrivateRoster(e.target.files?.[0]);e.target.value='';}
  else if(e.target.id==='shift-excel-import'||e.target.id==='rack-excel-import'){const file=e.target.files?.[0];e.target.value='';await importExcelStaff(file);}
  else if(e.target.dataset.action==='shift-admin-select'){const id=e.target.value;if(id)await setShiftAdmin(id,Number(e.target.dataset.shift));else{notify('Pilih satu Admin Shift terjadwal',true);render()}}
  else if(e.target.dataset.action==='shift-pic-select'){await setShiftPic(e.target.dataset.item,e.target.value,Number(e.target.dataset.shift))}
@@ -1235,24 +1244,29 @@ document.addEventListener('change',async e=>{
  }catch(err){showError(err);render()}
 });
 document.addEventListener('submit',async e=>{
- const form=e.target;if(!['auth-form','create-workspace','join-workspace','task-form','add-check','config-form','shift-roster-form','rack-assign-form','staff-link-form','approve-link-form','shift-point-form','tm-schedule-form','tm-schedule-bulk-form'].includes(form.id))return;
+ const form=e.target;if(!['auth-form','tm-password-form','tm-employee-form','task-form','add-check','shift-roster-form','rack-assign-form','staff-link-form','shift-point-form','tm-schedule-form','tm-schedule-bulk-form'].includes(form.id))return;
  e.preventDefault();if(state.busy)return;state.busy=true;const button=form.querySelector('button[type=submit]'),orig=button?.textContent;if(button){button.disabled=true;button.textContent='Memproses…'}
  try{
  if(form.id==='auth-form'){
-  const fd=new FormData(form),email=String(fd.get('email')).trim(),password=String(fd.get('password'));
-  if(state.authTab==='signup'){
-   const {data,error}=await state.db.auth.signUp({email,password,options:{data:{full_name:String(fd.get('full_name')||'').trim()}}});if(error)throw error;
-   if(!data.session){notify('Akun dibuat. Cek email untuk verifikasi, lalu login.');state.authTab='login';render()}
-   else{state.user=data.session.user;await loadAll();notify('Akun berhasil dibuat')}
-  }else{const {data,error}=await state.db.auth.signInWithPassword({email,password});if(error)throw error;state.user=data.user;await loadAll();notify('Berhasil masuk')}
+  const fd=new FormData(form),nik=String(fd.get('nik')).trim(),password=String(fd.get('password'));
+  if(!nikValid(nik))throw Error('Masukkan NIK yang valid.');
+  if(!navigator.onLine)throw Error('Sambungkan internet untuk masuk pertama kali.');
+  const {data,error}=await state.db.auth.signInWithPassword({email:accountEmail(nik),password});
+  if(error)throw Error('Gagal masuk. Periksa NIK, password, dan koneksi.');
+  resetUserData();state.user=data.user;state.tab='home';await loadAll();
  }
- else if(form.id==='create-workspace'){
-  const name=String(new FormData(form).get('name')).trim();const {data,error}=await state.db.rpc('create_workspace',{p_name:name});if(error)throw error;
-  localStorage.setItem('taskmate-current-workspace',data);state.modal=null;await loadAll();notify('Tim baru berhasil dibuat')
+ else if(form.id==='tm-password-form'){
+  const fd=new FormData(form),password=String(fd.get('password')),current=String(fd.get('current'));
+  if(password!==fd.get('confirmation'))throw Error('Konfirmasi password belum cocok.');
+  await accounts({action:'change-password',current,password});
+  state.modal=null;await loadAll();notify('Password berhasil diubah.');
  }
- else if(form.id==='join-workspace'){
-  const code=String(new FormData(form).get('code')).trim();const {data,error}=await state.db.rpc('join_workspace',{p_code:code});if(error)throw error;
-  state.modal=null;await loadAll();notify('Permintaan terkirim. Tunggu persetujuan admin tim.')
+ else if(form.id==='tm-employee-form'){
+  if(!isAdmin())throw Error('Akses Admin diperlukan.');
+  const fd=new FormData(form),nik=String(fd.get('nik')).trim(),name=String(fd.get('name')).trim();
+  if(!nikValid(nik))throw Error('NIK harus berupa angka.');
+  if(form.dataset.user){await accounts({action:'edit',user:form.dataset.user,name,nik});state.modal=null;await refreshCloud();notify('Identitas karyawan diperbarui.');}
+  else await createEmployees([{nik,name}]);
  }
  else if(form.id==='tm-schedule-form'){
   const d=new FormData(form);await editImportedSchedule(String(d.get('staff_key')||''),String(d.get('day')||''),String(d.get('code')||''));
@@ -1261,16 +1275,9 @@ document.addEventListener('submit',async e=>{
  else if(form.id==='shift-roster-form')await saveShiftRoster(form);
  else if(form.id==='rack-assign-form')await saveRackAssignment(form);
  else if(form.id==='staff-link-form')await saveStaffLink(form);
- else if(form.id==='approve-link-form')await approveLink(form);
  else if(form.id==='shift-point-form')await saveShiftPoint(form);
  else if(form.id==='task-form')await saveTask(form);
  else if(form.id==='add-check')await addCheck(form);
- else if(form.id==='config-form'){
-  const fd=new FormData(form),url=String(fd.get('url')).trim().replace(/\/$/,''),key=String(fd.get('key')).trim();
-  if(!/^https:\/\/[a-zA-Z0-9-]+\.supabase\.co$/.test(url)){notify('Gunakan Project URL: https://xxxx.supabase.co',true);return}
-  if(key.length<15||/service_role|sb_secret_/.test(key)){notify('Gunakan publishable key / anon key, bukan secret key.',true);return}
-  localStorage.setItem('taskmate-cloud-config',JSON.stringify({url,key}));location.reload();
- }
  }catch(err){showError(err)}finally{state.busy=false;if(button?.isConnected){button.disabled=false;button.textContent=orig}}
 });
 
@@ -1304,7 +1311,7 @@ function shiftPointManager(s=state.shiftNumber){
  const versions=state.shiftTaskVersions.filter(v=>v.shift_number===s&&v.effective_from<=now);
  const keys=[...new Set([...(shiftCatalog[s]||[]).flatMap(a=>a.items.map(i=>i[0])),...versions.map(v=>v.item_key)])];
  return `<section class="panel shift-manage-panel"><div class="shift-manage-header"><div><h3>⚙ Kelola Poin Shift ${s}</h3><p class="small muted">Admin dapat menambah, mengedit dan mengarsipkan tugas per shift.</p></div><button type="button" class="btn ${open?'soft':'outline'} sm" data-action="shift-point-toggle">${open?'Tutup':'Kelola'}</button></div>
- ${state.shiftTaskConfigError?`<div class="notice" style="margin-top:10px">⚠ ${esc(state.shiftTaskConfigError)} · Jalankan schema-shift-v8.sql di Supabase.</div>`:''}
+ ${state.shiftTaskConfigError?`<div class="notice" style="margin-top:10px">⚠ ${esc(state.shiftTaskConfigError)} · Jalankan Supabase_Setup.sql di Supabase.</div>`:''}
  ${open?`<button type="button" class="btn primary sm" data-action="shift-point-add" ${state.shiftTaskConfigError?'disabled':''}>＋ Tambah pekerjaan</button>
  <div class="shift-manage-list">${keys.map(key=>{
  const p=shiftPointByKey(key,s,now);if(!p)return '';
@@ -1370,34 +1377,7 @@ const CODE_FOR_SHIFT={1:'P7',2:'S14',3:'M22'};
 const SHIFT_HOURS={1:'07.00–17.00',2:'14.00–23.00',3:'21.30–07.00 (+1 hari)'};
 const staffForDay=(s,day=cleanShiftDate())=>IMPORTED.staff.filter(p=>p.schedule[day]===CODE_FOR_SHIFT[s]);
 const linkedUid=p=>state.mode==='demo'?`v4-demo-${p.key}`:(state.staffLinks.find(l=>l.staff_key===p.key)?.user_id||null);
-function workTime(day,code){
- const c=IMPORTED.shiftCodes[code];if(!c)return null;
- const start=new Date(`${day}T${c.start}:00+07:00`);
- const n=new Date(`${day}T12:00:00Z`);if(c.end<=c.start)n.setUTCDate(n.getUTCDate()+1);
- const endDay=n.toISOString().slice(0,10),end=new Date(`${endDay}T${c.end}:00+07:00`);
- return {start_at:start.toISOString(),end_at:end.toISOString(),shift_number:c.shift};
-}
-function seedDemoNovember(){
- if(state.mode!=='demo')return;
- let changed=false;
- for(const person of IMPORTED.staff){
-  const id=`v4-demo-${person.key}`;
-  if(!state.profiles.some(p=>p.id===id)){state.profiles.push({id,full_name:person.name});changed=true}
-  if(!state.members.some(m=>m.user_id===id)){state.members.push({workspace_id:state.workspace.id,user_id:id,role:'member'});changed=true}
-  for(const rack of person.racks){
-   if(!state.rackAssignments.some(r=>r.user_id===id&&r.rack_name===rack&&r.is_active!==false)){
-    state.rackAssignments.push({id:`v4-rack-${person.key}-${rack}`,workspace_id:state.workspace.id,user_id:id,rack_name:rack,is_active:true});changed=true;
-   }
-  }
-  for(const [day,code] of Object.entries(person.schedule)){
-   const time=workTime(day,code);if(!time)continue;
-   if(!state.shiftRoster.some(r=>r.user_id===id&&r.work_date===day)){
-    state.shiftRoster.push({id:`v4-roster-${person.key}-${day}`,workspace_id:state.workspace.id,user_id:id,work_date:day,...time});changed=true;
-   }
-  }
- }
- if(changed)persistShiftDemo();
-}
+
 function scheduleManagerPanel(){
  if(!isAdmin()||state.mode!=='cloud'||!IMPORTED.staff.length)return '';
  const day=cleanShiftDate(),today=localDay(),canEdit=day>=today;
@@ -1421,7 +1401,7 @@ function scheduleManagerPanel(){
     <label>Dari<input class="field" name="from" type="date" min="${today}" value="${day>=today?day:today}" required></label>
     <label>Sampai<input class="field" name="to" type="date" min="${today}" value="${day>=today?day:today}" required></label>
     <button class="btn danger sm" type="submit">Hapus jadwal pada rentang ini</button>
-   </form><p class="small muted">Maksimum 62 hari. Jika satu tanggal memiliki bukti/penugasan, seluruh penghapusan dibatalkan.</p>
+   </form><p class="small muted">Maksimum 62 hari. Roster dengan pekerjaan yang sudah tercatat tetap disimpan.</p>
   </details>
  </div></details>`;
 }
@@ -1461,15 +1441,15 @@ function rosterSourcePanel(s=state.shiftNumber){
  </section>`;
 }
 function staffLinkPanel(){
- const connected=new Set(state.staffLinks.map(l=>l.user_id));
+ const connected=new Set(state.staffLinks.filter(l=>{const seed=IMPORTED.staff.find(p=>p.key===l.staff_key);return !l.staff_key.startsWith('nik-')||!seed||seed.racks.length||Object.keys(seed.schedule).length}).map(l=>l.user_id));
  const pending=IMPORTED.staff.filter(p=>!linkedUid(p));
  const available=state.members.filter(m=>(m.status==='approved'||state.mode==='demo')&&!connected.has(m.user_id));
  return `<section class="panel source-roster-panel"><div class="shift-summary-head"><h3>👤 Hubungkan akun karyawan</h3><span>${IMPORTED.staff.length-pending.length}/${IMPORTED.staff.length} terhubung</span></div>
- ${state.mode==='cloud'&&isAdmin()?`<div class="excel-import-box"><strong>📊 Impor dari Excel</strong><p class="small muted">Gunakan 1 file Excel dengan sheet <b>Jadwal</b> dan <b>Rak</b>, atau unggah masing-masing secara terpisah.</p><div class="excel-import-actions"><label class="shift-upload">📅 Impor Excel Jadwal<input type="file" id="shift-excel-import" accept=".xlsx,.xls,.xlsm" /></label><label class="shift-upload">▥ Impor Excel Nomor Rak<input type="file" id="rack-excel-import" accept=".xlsx,.xls,.xlsm" /></label></div><a class="btn outline sm" href="./Template_Import_TaskMate_Jadwal_Rak.xlsx" download>⬇ Unduh template Excel</a><p class="small muted" style="margin-top:8px">Format jadwal: Nama / Tanggal / Kode Shift. Format rak: Nama / Nomor Rak. Data hanya disimpan dalam tim Supabase privat.</p><details><summary>Impor cadangan JSON versi lama</summary><label class="shift-upload">📂 Impor JSON<input id="private-roster-import" type="file" accept="application/json,.json" /></label></details></div>`:''}
- <p class="small muted" style="margin:9px 0">Nama di jadwal Excel harus ditautkan ke akun yang login di HP masing-masing. Tidak boleh otomatis berdasarkan nama, supaya alarm dan ceklis tidak salah petugas.</p>
- ${state.staffLinkError?`<div class="notice" style="margin-bottom:10px">⚠ ${esc(state.staffLinkError)} · Jalankan schema-shift-v4.sql di Supabase.</div>`:''}
+ ${state.mode==='cloud'&&isAdmin()?`<div class="excel-import-box"><strong>📊 Impor dari Excel</strong><p class="small muted">Gunakan 1 file Excel dengan sheet <b>Jadwal</b> dan <b>Rak</b>, atau unggah masing-masing secara terpisah.</p><div class="excel-import-actions"><label class="shift-upload">📅 Impor Excel Jadwal<input type="file" id="shift-excel-import" accept=".xlsx,.xls,.xlsm" /></label><label class="shift-upload">▥ Impor Excel Nomor Rak<input type="file" id="rack-excel-import" accept=".xlsx,.xls,.xlsm" /></label></div><a class="btn outline sm" href="./Template_Import_TaskMate_Jadwal_Rak.xlsx" download>⬇ Unduh template Excel</a><p class="small muted" style="margin-top:8px">Format jadwal: NIK / Nama / Tanggal / Kode Shift. Format rak: NIK / Nama / Nomor Rak. Format lama tanpa NIK tetap didukung untuk nama yang unik. Data hanya disimpan dalam tim Supabase privat.</p><details><summary>Impor cadangan JSON versi lama</summary><label class="shift-upload">📂 Impor JSON<input id="private-roster-import" type="file" accept="application/json,.json" /></label></details></div>`:''}
+ <p class="small muted" style="margin:9px 0">Sertakan NIK agar akun dan jadwal tertaut. Periksa identitas sebelum menautkan baris lama yang tidak memuat NIK.</p>
+ ${state.staffLinkError?`<div class="notice" style="margin-bottom:10px">⚠ ${esc(state.staffLinkError)} · Jalankan Supabase_Setup.sql di Supabase.</div>`:''}
  ${state.mode==='demo'?'<div class="notice info">Mode demo memakai 12 karyawan contoh dari jadwal. Untuk multi-HP, aktifkan Supabase dan hubungkan akun anggota tim.</div>':''}
- ${state.mode==='cloud'&&isAdmin()&&!state.staffLinkError?`${pending.length&&available.length?`<form id="staff-link-form" class="shift-roster-form"><label>Nama dalam file Excel</label><select class="field" name="staff_key" required>${pending.map(p=>`<option value="${esc(p.key)}">${esc(p.name)}</option>`).join('')}</select><label>Akun yang sudah bergabung ke tim</label><select class="field" name="user_id" required>${available.map(m=>`<option value="${esc(m.user_id)}">${esc(memberName(m.user_id))}</option>`).join('')}</select><button class="btn primary block" type="submit">🔗 Hubungkan & impor jadwal/rak</button></form>`:'<p class="small muted">Tidak ada kombinasi nama dan akun yang belum ditautkan. Pastikan karyawan sudah login dan bergabung dengan kode tim.</p>'}
+ ${state.mode==='cloud'&&isAdmin()&&!state.staffLinkError?`${pending.length&&available.length?`<form id="staff-link-form" class="shift-roster-form"><label>Nama dalam file Excel</label><select class="field" name="staff_key" required>${pending.map(p=>`<option value="${esc(p.key)}">${esc(p.name)}</option>`).join('')}</select><label>Akun yang sudah bergabung ke tim</label><select class="field" name="user_id" required>${available.map(m=>`<option value="${esc(m.user_id)}">${esc(memberName(m.user_id))}</option>`).join('')}</select><button class="btn primary block" type="submit">🔗 Hubungkan & impor jadwal/rak</button></form>`:'<p class="small muted">Tidak ada baris jadwal lama yang siap ditautkan. Kelola akun di menu Karyawan.</p>'}
  ${state.staffLinks.length?`<button class="btn outline block" data-action="v4-sync-import" style="margin-top:9px">↻ Cocokkan roster online dengan jadwal Cloud</button>`:''}`:''}
  ${state.staffLinks.length?`<div class="staff-link-list">${state.staffLinks.map(l=>{const p=IMPORTED.staff.find(x=>x.key===l.staff_key);return p?`<div><b>${esc(p.name)}</b><small>${esc(memberName(l.user_id))} · ${p.racks.length} rak</small></div>`:''}).join('')}</div>`:''}
  <p class="small muted" style="margin-top:10px">P7: 07.00–17.00 • S14: 14.00–23.00 • M22: 21.30–07.00. Kode O/AO/MT/C tidak dikirim pengingat shift.</p></section>`;
@@ -1478,50 +1458,24 @@ async function importExcelStaff(file){
  if(state.mode!=='cloud'||!isAdmin()||!state.workspace)throw new Error('Hanya admin tim yang boleh impor Excel.');
  if(!file)return;
  if(!/\.(xlsx|xls|xlsm)$/i.test(file.name)||file.size>5*1024*1024)throw new Error('Pilih file Excel .xlsx/.xls maksimal 5 MB.');
+ await local.library('xlsx');
  if(!window.XLSX||!window.TASKMATE_EXCEL)throw new Error('Pembaca Excel belum dimuat. Periksa koneksi internet, lalu refresh.');
  const book=window.XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false});
- const parsed=window.TASKMATE_EXCEL.parseWorkbook(book,IMPORTED.staff),sum=parsed.summary;
- if(!confirm(`Preview impor Excel:\n${sum.employees} karyawan (${sum.newEmployees} baru)\n${sum.scheduleRows} jadwal\n${sum.rackRows} nomor rak untuk ${sum.changedRackStaff} PIC\n\nJadwal yang tidak ada di file tetap disimpan. Rak aktif PIC yang tercantum dalam file akan diganti sesuai daftar impor.\n\nLanjut simpan ke Supabase?`))return;
- const wid=state.workspace.id,rows=parsed.employees.map(p=>({workspace_id:wid,staff_key:p.key,
-  full_name:p.name.slice(0,100),short_name:p.short.slice(0,40),
-  month:Object.keys(p.schedule).sort().at(-1)?.slice(0,7)||IMPORTED.month||localDay().slice(0,7),
-  racks:p.racks,schedule:p.schedule}));
- for(let n=0;n<rows.length;n+=50){const r=await state.db.from('shift_staff_seed').upsert(rows.slice(n,n+50),{onConflict:'workspace_id,staff_key'});if(r.error)throw r.error;}
- // Perbarui pengguna yang telah ditautkan. Jadwal hari ini dan masa lalu aman dari penimpa otomatis.
- let linked=0,skipped=0;
- for(const p of parsed.employees){
-  const userId=state.staffLinks.find(l=>l.staff_key===p.key)?.user_id;
-  if(!userId)continue;
-  linked++;
-  const result=await syncExcelForLinkedStaff(p,userId);
-  skipped+=result.skipped;
+ const parsed=window.TASKMATE_EXCEL.parseWorkbook(book,IMPORTED.staff,Object.fromEntries(state.staffLinks.flatMap(l=>{const p=getProfile(l.user_id);return p?.nik?[[p.nik,l.staff_key]]:[]}))),sum=parsed.summary;
+ if(!confirm(`Konfirmasi impor Excel:\n${sum.employees} karyawan (${sum.newEmployees} baru)\n${sum.scheduleRows} jadwal\n${sum.rackRows} nomor rak untuk ${sum.changedRackStaff} PIC\n\nJadwal yang tidak ada di file tetap disimpan. Rak aktif PIC yang tercantum dalam file akan diganti sesuai daftar impor.\n\nLanjut simpan ke Supabase?`))return;
+ const wid=state.workspace.id;
+ let linked=0;const failed=[];
+ for(const person of parsed.employees){
+  const {data,error}=await state.db.rpc('tm_import_roster',{
+   p_workspace:wid,p_staff_key:person.key,p_name:person.name.slice(0,100),p_short:person.short.slice(0,40),
+   p_month:Object.keys(person.schedule).sort().at(-1)?.slice(0,7)||localDay().slice(0,7),p_racks:person.racks,p_schedule:person.schedule,
+   p_days:[...person.changedDays],p_replace_racks:person.racksChanged,
+  });
+  if(error)failed.push(person.name+': '+errMessage(error));else if(data)linked++;
  }
  await refreshCloud();
- notify(`Impor selesai: ${sum.scheduleRows} jadwal, ${sum.rackRows} rak · ${linked} akun tersinkron${skipped?' · '+skipped+' hari historis tidak ditimpa':''}.`);
-}
-async function syncExcelForLinkedStaff(p,userId){
- const wid=state.workspace.id,today=localDay();let skipped=0;
- // Daftar rak diperbarui tanpa menghapus entri historis / foto dari rak lama.
- if(p.racksChanged){
-  const {data:old,error:e0}=await state.db.from('shift_rack_assignments').select('id,rack_name').eq('workspace_id',wid).eq('user_id',userId).eq('is_active',true);
-  if(e0)throw e0;
-  const next=new Set(p.racks),inactive=(old||[]).filter(x=>!next.has(x.rack_name)).map(x=>x.id);
-  if(inactive.length){const d=await state.db.from('shift_rack_assignments').update({is_active:false}).eq('workspace_id',wid).eq('user_id',userId).in('id',inactive);if(d.error)throw d.error}
-  if(next.size){const r=await state.db.from('shift_rack_assignments').upsert([...next].map(rack=>({workspace_id:wid,user_id:userId,rack_name:rack,is_active:true})),{onConflict:'workspace_id,user_id,rack_name'});if(r.error)throw r.error}
- }
- for(const day of [...p.changedDays].sort()){
-  if(day<=today){skipped++;continue}
-  const times=workTime(day,p.schedule[day]);
-  const old=await state.db.from('shift_roster').select('id,shift_number').eq('workspace_id',wid).eq('user_id',userId).eq('work_date',day);
-  if(old.error)throw old.error;
-  const stale=(old.data||[]).filter(x=>!times||x.shift_number!==times.shift_number).map(x=>x.id);
-  if(stale.length){
-   const del=await state.db.from('shift_roster').delete().eq('workspace_id',wid).eq('user_id',userId).in('id',stale);
-   if(del.error)throw new Error(`Tidak dapat mengganti jadwal ${p.name} ${day} karena ada data shift terkait. ${del.error.message}`);
-  }
-  if(times){const u=await state.db.from('shift_roster').upsert({workspace_id:wid,user_id:userId,work_date:day,...times},{onConflict:'workspace_id,work_date,shift_number,user_id'});if(u.error)throw u.error}
- }
- return {skipped};
+ if(failed.length)throw Error(`${linked} akun tersinkron. ${failed.length} gagal. ${failed[0]}`);
+ notify(`Impor selesai. ${sum.scheduleRows} jadwal, ${sum.rackRows} rak, ${linked} akun tersinkron.`);
 }
 async function importPrivateRoster(file){
  if(state.mode!=='cloud'||!isAdmin())throw new Error('Hanya admin yang sudah login dapat mengimpor jadwal.');
@@ -1541,25 +1495,12 @@ async function importPrivateRoster(file){
  for(let i=0;i<rows.length;i+=50){const r=await state.db.from('shift_staff_seed').upsert(rows.slice(i,i+50),{onConflict:'workspace_id,staff_key'});if(r.error)throw r.error}
  await refreshCloud();notify(`${rows.length} karyawan berhasil diimpor ke Supabase privat.`);
 }
-async function importOneStaff(p,userId){
- const wid=state.workspace.id;
- const schedule=Object.entries(p.schedule).flatMap(([day,code])=>{
-  const times=workTime(day,code);return times?[{workspace_id:wid,user_id:userId,work_date:day,...times}]:[];
- });
- if(schedule.length){const r=await state.db.from('shift_roster').upsert(schedule,{onConflict:'workspace_id,work_date,shift_number,user_id'});if(r.error)throw r.error}
- const assignments=p.racks.map(r=>({workspace_id:wid,user_id:userId,rack_name:r,is_active:true}));
- if(assignments.length){const r=await state.db.from('shift_rack_assignments').upsert(assignments,{onConflict:'workspace_id,user_id,rack_name'});if(r.error)throw r.error}
- return {days:schedule.length,racks:assignments.length};
-}
 async function saveStaffLink(form){
- if(state.mode!=='cloud'||!isAdmin()||state.staffLinkError)throw new Error('Akses admin dan schema v4 diperlukan.');
+ if(!isAdmin())throw Error('Akses Admin diperlukan.');
  const fd=new FormData(form),key=String(fd.get('staff_key')),userId=String(fd.get('user_id'));
- const person=IMPORTED.staff.find(p=>p.key===key);
- if(!person||!state.members.some(m=>m.user_id===userId&&(m.status==='approved'||state.mode==='demo')))throw new Error('Pilih karyawan yang sudah disetujui admin');
- if(state.staffLinks.some(l=>l.staff_key===key||l.user_id===userId))throw new Error('Nama atau akun sudah tertaut ke karyawan lain.');
- const {error}=await state.db.from('shift_staff_links').insert({workspace_id:state.workspace.id,staff_key:key,user_id:userId});if(error)throw error;
- await importOneStaff(person,userId);
- await refreshCloud();notify(`Akun ${person.name} terhubung · jadwal dan ${person.racks.length} rak diimpor`);
+ const {data,error}=await state.db.rpc('approve_and_link_imported_staff',{p_workspace:state.workspace.id,p_user:userId,p_staff_key:key});
+ if(error)throw error;
+ await refreshCloud();notify(`${data.staff_name} terhubung · ${data.scheduled_shifts} jadwal dan ${data.racks} rak diproses.`);
 }
 async function syncImported(){
  if(state.mode!=='cloud'||!isAdmin())throw new Error('Hanya Admin Tim yang dapat menyinkronkan impor.');
@@ -1607,60 +1548,11 @@ function photoRequiredFor(key,s=state.shiftNumber,day=cleanShiftDate()){
  return key==='foto-selisih'||!!effectiveShiftVersion(key,s,day)?.photo_required;
 }
 function hasValidShiftPhoto(log){return shiftProofList(log).some(p=>p.mime_type?.startsWith('image/')&&!!p.client_captured_at)}
-function localDay(d=new Date()){const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;}
+function localDay(d=new Date()){
+ return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+}
 function cleanShiftDate(){return /^\d{4}-\d{2}-\d{2}$/.test(state.shiftDate)?state.shiftDate:localDay();}
-function shiftCacheKey(){return 'taskmate-shift-v2-'+(state.workspace?.id||'demo-team');} // pertahankan data versi sebelumnya
-function loadShiftDemo(){
- if(state.mode!=='demo')return;
- let v={};try{v=JSON.parse(localStorage.getItem(shiftCacheKey())||'{}')}catch{}
- state.shiftLogs=Array.isArray(v.logs)?v.logs:[];
- state.shiftRoster=Array.isArray(v.roster)?v.roster:[];
- state.shiftProofs=Array.isArray(v.proofs)?v.proofs:[];
- state.rackAssignments=Array.isArray(v.racks)?v.racks:[];
- state.rackChecks=Array.isArray(v.rackChecks)?v.rackChecks:[];
- state.rackPhotos=Array.isArray(v.rackPhotos)?v.rackPhotos:[];
- state.mapPhotos=Array.isArray(v.mapPhotos)?v.mapPhotos:[];
- state.shiftTaskVersions=Array.isArray(v.shiftTaskVersions)?v.shiftTaskVersions:[];state.shiftAdmins=Array.isArray(v.shiftAdmins)?v.shiftAdmins:[];state.shiftPics=Array.isArray(v.shiftPics)?v.shiftPics:[];state.shiftTaskConfigError='';
- state.shiftReady=true;state.shiftError='';state.rackError='';
-}
-function persistShiftDemo(){
- if(state.mode!=='demo')return;
- try{localStorage.setItem(shiftCacheKey(),JSON.stringify({logs:state.shiftLogs,roster:state.shiftRoster,proofs:state.shiftProofs,racks:state.rackAssignments,rackChecks:state.rackChecks,rackPhotos:state.rackPhotos,mapPhotos:state.mapPhotos,shiftTaskVersions:state.shiftTaskVersions,shiftAdmins:state.shiftAdmins,shiftPics:state.shiftPics}))}
- catch(e){notify('Memori demo penuh. Kurangi foto atau gunakan mode cloud.',true)}
-}
-async function loadShiftCloud(){
- if(state.mode!=='cloud'||!state.workspace)return;
- const wid=state.workspace.id,day=cleanShiftDate();
- const privateRoster=await state.db.from('shift_staff_seed').select('staff_key,full_name,short_name,month,racks,schedule').eq('workspace_id',wid);
- if(!privateRoster.error){const people=privateRoster.data||[];IMPORTED={...window.TASKMATE_IMPORTED,month:people[0]?.month||'2026-11',staff:people.map(p=>({key:p.staff_key,name:p.full_name,short:p.short_name,racks:p.racks,schedule:p.schedule}))};}
- else{state.privateRosterError=privateRoster.error.message;}
- const [roster,logs,racks,checks,staffLinks,rackPhotos,mapPhotos,mapExtras,pointVersions,shiftAdmins,shiftPics]=await Promise.all([
-  state.db.from('shift_roster').select('*').eq('workspace_id',wid).eq('work_date',day).order('start_at'),
-  state.db.from('shift_logs').select('*').eq('workspace_id',wid).eq('work_date',day),
-  state.db.from('shift_rack_assignments').select('*').eq('workspace_id',wid).eq('is_active',true).order('rack_name'),
-  state.db.from('shift_rack_checks').select('*').eq('workspace_id',wid).eq('work_date',day),
-  state.db.from('shift_staff_links').select('staff_key,user_id').eq('workspace_id',wid),
-  state.db.from('shift_rack_photos').select('*').eq('workspace_id',wid).eq('work_date',day).order('created_at',{ascending:false}),
-  state.db.from('shift_map_photos').select('*').eq('workspace_id',wid).eq('work_date',day),
-  state.db.from('shift_map_photo_extras').select('*').eq('workspace_id',wid).eq('work_date',day),
-  state.db.from('shift_task_versions').select('*').eq('workspace_id',wid),
-  state.db.from('shift_shift_admins').select('*').eq('workspace_id',wid).eq('work_date',day),
-  state.db.from('shift_task_pics').select('*').eq('workspace_id',wid).eq('work_date',day)
- ]);
- if(roster.error||logs.error){state.shiftReady=false;state.shiftError='Modul Shift memerlukan schema-shift.sql. Jalankan migrasi sebelum memakai cloud.';return;}
- if(state.workspace?.id!==wid)return;
- state.shiftRoster=roster.data||[];state.shiftLogs=logs.data||[];
- state.rackAssignments=racks.data||[];state.rackChecks=checks.data||[];
- state.rackPhotos=rackPhotos.data||[];state.mapPhotos=[...(mapPhotos.data||[]).map(p=>({...p,tm_is_extra:false})),...(mapExtras.data||[]).map(p=>({...p,tm_is_extra:true}))];
- state.shiftAdmins=shiftAdmins.data||[];state.shiftPics=shiftPics.data||[];state.shiftPicError=shiftAdmins.error||shiftPics.error?'Pemasangan Admin Shift/PIC belum tersedia di Supabase.':'';
- state.shiftTaskVersions=pointVersions.data||[];state.shiftTaskConfigError=pointVersions.error?'Kelola poin memerlukan schema-shift-v8.sql.':'';
- state.photoSetupError=rackPhotos.error||mapPhotos.error||mapExtras.error?'Modul foto rak / Map Do It belum siap di Supabase.':'';
- state.staffLinks=staffLinks.data||[];state.staffLinkError=staffLinks.error?'Tabel pemetaan akun belum diaktifkan':'';
- state.rackError=racks.error||checks.error?'Pengaturan rak belum tersedia. Jalankan schema-shift-v3.sql di Supabase.':'';
- const ids=state.shiftLogs.map(l=>l.id);state.shiftProofs=[];
- if(ids.length){const r=await state.db.from('shift_evidence').select('*').in('log_id',ids);if(r.error){state.shiftError=r.error.message;return}state.shiftProofs=r.data||[]}
- state.shiftReady=true;state.shiftError='';
-}
+
 function shiftLog(item,s=state.shiftNumber){return state.shiftLogs.find(x=>x.work_date===cleanShiftDate()&&x.shift_number===s&&x.item_key===item)}
 function shiftProofList(log){return log?state.shiftProofs.filter(x=>x.log_id===log.id):[]}
 function shiftScheduled(s=state.shiftNumber){return state.shiftRoster.filter(r=>r.shift_number===s&&r.work_date===cleanShiftDate())}
@@ -1686,7 +1578,7 @@ function visibleShiftTask(key,s=state.shiftNumber){
  if(state.mode==='demo')return true;
  if(monitoringShift(s))return true;
  // Sisir Harga selalu terlihat bagi akun aktif; raknya tetap dibatasi menurut akun & roster.
- if(key==='sisir-harga')return true;
+ if(key==='sisir-harga')return rackListForShift(s).some(r=>r.user_id===state.user?.id);
  if(!shiftScheduled(s).some(r=>r.user_id===state.user?.id))return false;
  if(key==='map-do-it')return true;
  return assignedToCurrentUser(key,s);
@@ -1790,23 +1682,8 @@ function myShiftDoneCount(s){return myShiftItems(s).filter(([key])=>shiftItemDon
 function shiftTabs(){return `<div class="shift-tabs" role="tablist" aria-label="Pilih shift">${shiftNumbers.map(s=>{const done=myShiftDoneCount(s),total=myShiftTotal(s);return `<button role="tab" aria-selected="${s===state.shiftNumber}" data-action="shift-select" data-shift="${s}" class="shift-tab ${s===state.shiftNumber?'active':''}"><span>Shift ${s}</span><b>${done}/${total}</b></button>`}).join('')}</div>`}
 function dateControls(){return `<div class="shift-datebar"><button class="btn outline sm" data-action="shift-prev" title="Tanggal sebelumnya">‹</button><input type="date" id="shift-date" value="${cleanShiftDate()}" aria-label="Tanggal kerja"><button class="btn outline sm" data-action="shift-next" title="Tanggal berikutnya">›</button><button class="btn soft sm" data-action="shift-today">Hari ini</button></div>`}
 function progressBar(done,all){return `<div class="shift-progress-track"><span style="width:${all?100*done/all:0}%"></span></div>`}
-function pocketShiftTrend(){
- const points=shiftNumbers.map((s,i)=>{const all=myShiftTotal(s),done=myShiftDoneCount(s);return [24+146*i,78-(all?56*done/all:0),all?Math.round(100*done/all):0]});
- const d=points.map(([x,y],i)=>`${i?'L':'M'}${x} ${y.toFixed(1)}`).join(' ');
- return `<section class="tm-pk-trend"><div class="tm-pk-trend-title"><strong>Progres hari ini</strong><span>CHECKLIST · ${esc(cleanShiftDate())}</span></div><div class="tm-pk-trend-legend"><span>● Selesai</span><span>◦ Belum</span></div><svg viewBox="0 0 340 104" role="img" aria-label="Persentase pekerjaan selesai Shift 1 sampai Shift 3" preserveAspectRatio="none"><defs><pattern id="tm-pk-dotgrid" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#968d86"/></pattern></defs><rect x="0" y="0" width="340" height="88" fill="url(#tm-pk-dotgrid)" opacity=".62"/><path d="${d}" fill="none" stroke="#fff0d6" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>${points.map(([x,y,n],i)=>`<circle cx="${x}" cy="${y.toFixed(1)}" r="5" fill="#ffcb8c" stroke="#403b38" stroke-width="2"/><text x="${x}" y="${Math.max(12,y-10).toFixed(1)}" text-anchor="middle" fill="#f1d0b0" font-size="12" font-weight="800">${n}%</text><text x="${x}" y="102" text-anchor="middle" fill="#dfd3c8" font-size="11">Shift ${i+1}</text>`).join('')}</svg></section>`;
-}
-function shiftDashboard(){
- const total=shiftNumbers.reduce((n,s)=>n+myShiftTotal(s),0),done=shiftNumbers.reduce((n,s)=>n+myShiftDoneCount(s),0);
- const unfinished=shiftNumbers.flatMap(s=>shiftAreasFor(s).flatMap(a=>a.items.filter(([key])=>visibleShiftTask(key,s)&&!shiftItemDone(key,s)).map(([key,title])=>({s,key,title,area:a.name}))));
- const completed=shiftNumbers.flatMap(s=>shiftAreasFor(s).flatMap(a=>a.items.filter(([key])=>visibleShiftTask(key,s)&&shiftItemDone(key,s)).map(([key,title])=>({s,key,title,area:a.name}))));
- return `<div class="section-header" style="margin-top:0"><div><h2>Dashboard checklist harian</h2><p>Pencapaian Shift 1, Shift 2 dan Shift 3 · ${esc(cleanShiftDate())}</p></div><button class="btn outline sm" data-action="shift-export-all">↓ Rekap 3 Shift</button></div>
- ${dateControls()}
- ${pocketShiftTrend()}<div class="source-summary">${shiftNumbers.map(s=>`<div class="source-summary-card"><div class="tm-pocket-summary-head"><span class="tm-pocket-summary-icon" aria-hidden="true">${tmPocketGlyph(['','broom','cart','moon'][s])}</span><strong>Shift ${s} <small>${esc(CODE_FOR_SHIFT[s])}</small></strong></div><span>${esc(SHIFT_HOURS[s])}</span><b>${staffForDay(s).length} petugas</b><small>${staffForDay(s).map(p=>esc(p.short)).join(' · ')||'Tidak terjadwal di file'}</small><div class="tm-pk-belly"><div class="tm-pk-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></div><b>${staffForDay(s).length} petugas</b><small>${esc(SHIFT_HOURS[s])}</small><span class="tm-pk-stars" aria-hidden="true">✦ ✦ ✦</span></div></div>`).join('')}<div class="source-summary-card tm-pk-extra"><div class="tm-pocket-summary-head"><span class="tm-pocket-summary-icon" aria-hidden="true">${tmPocketGlyph('camera')}</span><strong>Bukti Rak</strong></div><div class="tm-pk-belly"><div class="tm-pk-pips" aria-hidden="true"><i></i><i></i><i></i><i></i></div><b>${shiftNumbers.reduce((v,s)=>v+rackProgressForView(s).done,0)} / ${shiftNumbers.reduce((v,s)=>v+rackProgressForView(s).total,0)}</b><small>Rak dengan foto</small><span class="tm-pk-stars" aria-hidden="true">✦ ✦ ✦</span></div></div></div>
- <section class="metrics shift-dashboard-metrics">${metric('Total checklist',total,'▤','','Tugas terlihat di akun ini')}${metric('Sudah dikerjakan',done,'✓','green',`${total?Math.round(done/total*100):0}% pencapaian`)}${metric('Belum dikerjakan',total-done,'⌛','amber','Memerlukan tindakan')}${metric('Rak + foto',shiftNumbers.reduce((v,s)=>v+rackProgressForView(s).done,0)+'/'+shiftNumbers.reduce((v,s)=>v+rackProgressForView(s).total,0),'▥','','Wajib foto per rak')}${metric('Foto Map Do It',shiftNumbers.reduce((v,s)=>v+mapProgressForView(s).done,0)+'/'+shiftNumbers.reduce((v,s)=>v+mapProgressForView(s).total,0),'📷','','1 foto per petugas shift')}</section>
- <div class="shift-overview">${shiftNumbers.map(s=>{const d=myShiftDoneCount(s),n=myShiftTotal(s);return `<button class="shift-overview-card" data-action="shift-go" data-shift="${s}"><div class="shift-overview-title"><strong>Shift ${s}</strong><span>${d===n?'✓ Selesai':`${n-d} belum`}</span></div><div class="shift-overview-big">${n?Math.round(100*d/n):0}<small>%</small></div>${progressBar(d,n)}<p>${d} dari ${n} pekerjaan selesai</p></button>`}).join('')}</div>
- <div class="shift-summary-list"><section class="panel"><div class="shift-summary-head"><h3>⌛ Belum dikerjakan</h3><span>${unfinished.length} tugas</span></div>${unfinished.length?unfinished.slice(0,15).map(x=>`<button class="shift-summary-row" data-action="shift-go" data-shift="${x.s}"><b>Shift ${x.s}</b><div><strong>${esc(x.title)}</strong><small>${esc(x.area)}</small></div><span>›</span></button>`).join(''):'<p class="small muted" style="padding:12px 0">Seluruh checklist sudah selesai.</p>'}${unfinished.length>15?`<p class="small muted" style="margin-top:12px">${unfinished.length-15} pekerjaan lainnya. Buka tab shift untuk melihat semua.</p>`:''}</section>
- <section class="panel"><div class="shift-summary-head"><h3>✓ Sudah dikerjakan</h3><span>${completed.length} tugas</span></div>${completed.length?completed.slice(0,15).map(x=>`<button class="shift-summary-row" data-action="shift-go" data-shift="${x.s}"><b class="done">Shift ${x.s}</b><div><strong>${esc(x.title)}</strong><small>${esc(x.area)}</small></div><span>✓</span></button>`).join(''):'<p class="small muted" style="padding:12px 0">Belum ada checklist yang dicentang.</p>'}${completed.length>15?`<p class="small muted" style="margin-top:12px">${completed.length-15} tugas selesai lainnya.</p>`:''}</section></div>`;
-}
+
+
 function photoAuditBadge(photo){
  if(!photo)return '';
  if(!photo.client_captured_at)return '<span class="proof-audit needs">⚠ Bukti lama: foto ulang wajib</span>';
@@ -1864,7 +1741,7 @@ function shiftPage(){
  ${rosterSourcePanel(s)}
  ${shiftAssignmentPanel(s)}
  <div class="tm-my-tasks-toolbar" aria-label="Pilihan tampilan tugas"><div><strong>${watchAll?'Pantauan Tim':'Tugas Saya'}</strong><small>${watchAll?'Seluruh tugas shift • hanya PIC yang dapat mengerjakan tugas':'Hanya tugas yang ditugaskan kepada akun Anda • Sisir Harga tetap tersedia'}</small></div>${canMonitorShift(s)?`<div class="tm-shift-view-options"><button type="button" data-action="shift-view" data-view="mine" class="${!watchAll?'active':''}" aria-pressed="${!watchAll}">👤 Tugas Saya</button><button type="button" data-action="shift-view" data-view="team" class="${watchAll?'active':''}" aria-pressed="${watchAll}">👁 Pantau Semua</button></div>`:''}</div>
- ${shiftPointManager(s)}
+ <div class="tm-retail-actions tm-shift-quick"><button class="btn outline sm" data-action="shift-jump" data-id="tm-shift-roster">Jadwal</button><button class="btn outline sm" data-action="shift-jump" data-id="tm-shift-racks">Sadar Rak</button>${visibleShiftTask('sisir-harga')?'<button class="btn outline sm" data-action="shift-jump" data-id="tm-shift-sisir-harga">Sisir Harga</button>':''}${visibleShiftTask('map-do-it')?'<button class="btn outline sm" data-action="shift-jump" data-id="tm-shift-map-do-it">Map Do It</button>':''}${isAdmin()?'<button class="btn soft sm" data-action="assign-pics-auto">Bagikan PIC kosong</button>':''}</div>${shiftPointManager(s)}
  ${state.shiftError?`<div class="notice" style="margin-bottom:16px">⚠ ${esc(state.shiftError)}</div>`:''}${state.rackError?`<div class="notice" style="margin-bottom:16px">⚠ ${esc(state.rackError)}</div>`:''}${state.photoSetupError?`<div class="notice" style="margin-bottom:16px">⚠ ${esc(state.photoSetupError)}</div>`:''}
  <div class="shift-progress"><div class="shift-progress-head"><b>${watchAll?'Progres Seluruh Shift':'Progres Tugas Saya'} · Shift ${s}</b><strong>${all?Math.round(done/all*100):0}%</strong></div>${progressBar(done,all)}<small>${done} selesai · ${all-done} belum dikerjakan · tiap tanggal tersimpan terpisah</small></div>
  <div class="shift-check-toolbar"><b>Status pekerjaan</b><div class="seg">${[['all','Semua'],['todo','Belum'],['done','Selesai']].map(([key,label])=>`<button data-action="shift-filter" data-filter="${key}" class="${filter===key?'active':''}">${label}</button>`).join('')}</div></div>
@@ -1879,81 +1756,47 @@ function shiftPage(){
     const log=shiftLog(key,s),ok=shiftItemDone(key,s),proofs=shiftProofList(log),isRack=key==='sisir-harga',isMap=key==='map-do-it',photoRequired=photoRequiredFor(key,s),itemCan=canPerformShiftItem(key,s),pic=assignedPic(key,s),picName=IMPORTED.staff.find(x=>x.key===pic?.staff_key)?.name;
     const isAuto=isRack||isMap,detail=isRack?rackProgressForView(s):isMap?mapProgressForView(s):null;
     const autoHint=isAuto?(watchAll?'Seluruh tim':'Tugas Anda')+` · ${detail.done}/${detail.total} ${isRack?'rak selesai':'foto petugas'} · otomatis tercentang`:'';
-    return `<div class="shift-item ${ok?'complete':''}"><div class="shift-item-main">${isAuto?`<span class="tm-auto-check ${ok?'done':''}" role="checkbox" aria-checked="${ok}" aria-readonly="true" aria-label="${esc(title)}: ${ok?'Selesai otomatis':'Belum selesai'}" title="${esc(autoHint)}">${ok?'✓':'·'}</span>`:`<input type="checkbox" data-action="shift-check" data-id="${esc(key)}" aria-label="${esc(title)}" ${ok?'checked':''} ${!itemCan?'disabled':''}>`}<div class="shift-item-text"><strong>${esc(title)}</strong><p>${esc(hint)}</p>${isAuto?`<small class="tm-auto-check-note">${esc(autoHint)}</small>`:''}${!isAuto&&picName?`<small class="tm-pic-indicator">👤 PIC: ${esc(picName)}${watchAll&&!itemCan?' · hanya pantau':''}</small>`:''}${ok?`<small class="tm-shift-done-text">✓ ${isRack?(watchAll?'Seluruh rak Shift '+s:'Seluruh rak Anda')+' sudah selesai':isMap?(watchAll?'Semua foto petugas sudah masuk':'Foto Map Do It Anda tersimpan'):'Selesai oleh '+esc(memberName(log?.completed_by))+' · '+esc(niceTime(log?.completed_at))}</small>`:''}${photoRequired&&!hasValidShiftPhoto(log)?'<small style="color:#bc6b25">Wajib foto kamera + timestamp</small>':''}</div></div>
+    return `<div id="tm-shift-${esc(key)}" class="shift-item ${ok?'complete':''}"><div class="shift-item-main">${isAuto?`<span class="tm-auto-check ${ok?'done':''}" role="checkbox" aria-checked="${ok}" aria-readonly="true" aria-label="${esc(title)}: ${ok?'Selesai otomatis':'Belum selesai'}" title="${esc(autoHint)}">${ok?'✓':'·'}</span>`:`<input type="checkbox" data-action="shift-check" data-id="${esc(key)}" aria-label="${esc(title)}" ${ok?'checked':''} ${!itemCan?'disabled':''}>`}<div class="shift-item-text"><strong>${esc(title)}</strong><p>${esc(hint)}</p>${isAuto?`<small class="tm-auto-check-note">${esc(autoHint)}</small>`:''}${!isAuto&&picName?`<small class="tm-pic-indicator">👤 PIC: ${esc(picName)}${watchAll&&!itemCan?' · hanya pantau':''}</small>`:''}${ok?`<small class="tm-shift-done-text">✓ ${isRack?(watchAll?'Seluruh rak Shift '+s:'Seluruh rak Anda')+' sudah selesai':isMap?(watchAll?'Semua foto petugas sudah masuk':'Foto Map Do It Anda tersimpan'):'Selesai oleh '+esc(memberName(log?.completed_by))+' · '+esc(niceTime(log?.completed_at))}</small>`:''}${photoRequired&&!hasValidShiftPhoto(log)?'<small style="color:#bc6b25">Wajib foto kamera + timestamp</small>':''}</div></div>
     ${isRack?rackProgressDetails(s):isMap?mapProgressDetails(s):`<div class="shift-item-footer"><button type="button" class="shift-upload ${!itemCan?'disabled':''}" data-action="camera-open" data-kind="shift" data-id="${esc(key)}" ${!itemCan?'disabled':''}>📷 Kamera multi-foto + timestamp</button><span>${proofs.length} bukti tersimpan</span>${tmPhotoGrid('shift',key,proofs,title)}</div>`}
     ${key==='general-cleaning'?`<div class="shift-note">${key==='map-do-it'?'Rak hari ini':'Area / jadwal GC'}: <input class="field" value="${esc(log?.note||'')}" data-shift-note="${esc(key)}" placeholder="${key==='map-do-it'?'Contoh: Rak minuman A3':'Contoh: GC gudang sesuai jadwal'}" ${!can?'disabled':''}><button class="btn soft sm" data-action="shift-save-note" data-id="${esc(key)}" ${!can?'disabled':''}>Simpan</button></div>`:''}
     </div>`}).join('')}</section>`}).join('')||'<div class="panel"><p class="small muted">Tidak ada pekerjaan pada filter ini.</p></div>'}</div>
- <aside class="shift-side"><div class="panel"><h3>👥 Jadwal Shift ${s}</h3><p class="small muted" style="margin:8px 0 13px">${esc(day)} · hanya petugas yang sedang bertugas menjadi target push.</p>
+ <aside class="shift-side"><div class="panel" id="tm-shift-roster"><h3>👥 Jadwal Shift ${s}</h3><p class="small muted" style="margin:8px 0 13px">${esc(day)} · hanya petugas yang sedang bertugas menjadi target push.</p>
  ${work.length?work.map(r=>`<div class="shift-roster-row"><div><strong>${esc(memberName(r.user_id))}</strong><small>${esc(new Date(r.start_at).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))} – ${esc(new Date(r.end_at).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}</small></div>${isAdmin()?`<button class="btn danger sm" data-action="shift-remove-roster" data-id="${esc(r.id)}">Hapus</button>`:''}</div>`).join(''):`<p class="small muted">Belum ada petugas terjadwal.</p>`}
  ${isAdmin()?`<form id="shift-roster-form" class="shift-roster-form"><div class="form-grp"><label>Anggota</label><select class="field" name="user_id" required>${state.members.filter(m=>m.status==='approved'||state.mode==='demo').map(m=>`<option value="${esc(m.user_id)}">${esc(memberName(m.user_id))}</option>`).join('')}</select></div><div class="form-grp"><label>Mulai (tanggal & jam)</label><input class="field" type="datetime-local" name="start_at" required></div><div class="form-grp"><label>Selesai (tanggal & jam)</label><input class="field" type="datetime-local" name="end_at" required></div><button type="submit" class="btn primary block">＋ Simpan jadwal Shift ${s}</button><p class="small muted">Tanggal kerja: <b>${esc(day)}</b>. Shift 3 dimulai pukul 21.30 tanggal ini dan selesai pukul 07.00 keesokan harinya.</p></form>`:''}</div>
- <div class="panel"><h3>▥ Tanggung jawab rak</h3><p class="small muted" style="margin:9px 0 11px">Satu rak dapat ditugaskan ke satu atau beberapa petugas. Setiap PIC ceklis raknya secara terpisah saat masuk shift.</p>
+ <div class="panel" id="tm-shift-racks"><h3>Sadar Rak</h3><p class="small muted" style="margin:9px 0 11px">Satu rak dapat ditugaskan ke satu atau beberapa petugas. Setiap PIC ceklis raknya secara terpisah saat masuk shift.</p>
  ${state.rackAssignments.filter(r=>r.is_active!==false).length?`<details class="tm-rack-directory-details"><summary><span>▤ Lihat ${state.rackAssignments.filter(r=>r.is_active!==false).length} rak aktif</span><small>Ketuk untuk tampilkan daftar</small></summary><div class="rack-directory">${state.rackAssignments.filter(r=>r.is_active!==false).map(r=>`<div class="rack-directory-row"><div><strong>${esc(r.rack_name)}</strong><small>${esc(memberName(r.user_id))}</small></div>${isAdmin()?`<button class="btn ghost sm" data-action="shift-rack-deactivate" data-id="${esc(r.id)}">Nonaktif</button>`:''}</div>`).join('')}</div></details>`:'<p class="small muted">Daftar rak belum dimasukkan.</p>'}
- ${isAdmin()?`<form id="rack-assign-form" class="shift-roster-form"><div class="form-grp"><label>PIC / karyawan</label><select class="field" name="user_id" required>${state.members.filter(m=>m.status==='approved'||state.mode==='demo').map(m=>`<option value="${esc(m.user_id)}">${esc(memberName(m.user_id))}</option>`).join('')}</select></div><div class="form-grp"><label>Nama rak / kode rak</label><input class="field" name="rack_name" maxlength="100" placeholder="Contoh: Rak A1 – snack" required></div><button class="btn primary block" type="submit">＋ Tambah tanggung jawab rak</button><p class="small muted">Daftar resmi November 2026 sudah tersedia di panel pemetaan akun.</p></form>`:''}</div>
+ ${isAdmin()?`<form id="rack-assign-form" class="shift-roster-form"><div class="form-grp"><label>PIC / karyawan</label><select class="field" name="user_id" required>${state.members.filter(m=>m.status==='approved'||state.mode==='demo').map(m=>`<option value="${esc(m.user_id)}">${esc(memberName(m.user_id))}</option>`).join('')}</select></div><div class="form-grp"><label>Nama rak / kode rak</label><input class="field" name="rack_name" maxlength="100" placeholder="Contoh: Rak A1 – snack" required></div><button class="btn primary block" type="submit">＋ Tambah tanggung jawab rak</button><p class="small muted">Impor nomor rak dari panel jadwal dan rak bila tersedia.</p></form>`:''}</div>
  ${staffLinkPanel()}
  <div class="panel"><h3>🔔 ${window.TASKMATE_NATIVE_APP?'Pengingat Android':'Push reminder shift'}</h3><p class="small muted" style="margin:10px 0">${window.TASKMATE_NATIVE_APP?'Notifikasi lokal dijadwalkan saat shift dimulai dan setiap 2 jam. Pengingat dapat muncul saat APK ditutup; status pekerjaan di HP lain diperbarui setelah sinkron.':'Petugas aktif menerima pengingat saat shift dimulai dan tiap 2 jam selama masih ada checklist yang belum selesai.'}</p><button class="btn primary block" data-action="enable-push">${window.TASKMATE_NATIVE_APP?'Aktifkan pengingat Android':'Aktifkan push di HP ini'}</button><button class="btn soft block" style="margin-top:8px" data-action="shift-test-alarm">${window.TASKMATE_NATIVE_APP?'🔔 Tes notifikasi dalam 10 detik':'🔊 Tes suara alarm'}</button><p class="small muted" style="margin-top:10px">${window.TASKMATE_NATIVE_APP?'Pengingat lokal dijadwalkan di perangkat dan tidak memerlukan Firebase. Push dari server membutuhkan integrasi FCM tersendiri. Waktu notifikasi dapat bergeser karena penghematan baterai.':'Push saat aplikasi tertutup memerlukan Supabase, HTTPS, VAPID dan server cron. Ini bukan alarm sistem yang berbunyi terus-menerus.'}</p></div></aside></div>`;
 }
-async function afterShiftMutation(){if(state.mode==='demo'){persistShiftDemo();render()}else{await loadShiftCloud();render()}}
-async function ensureShiftLog(key){
- if(!shiftItemsFor(state.shiftNumber).some(i=>i[0]===key))throw new Error('Pekerjaan tidak dikenal / diarsipkan');
- let old=shiftLog(key);if(old)return old;
- const v={workspace_id:state.workspace.id,work_date:cleanShiftDate(),shift_number:state.shiftNumber,item_key:key,is_checked:false,note:''};
- if(state.mode==='demo'){old={id:uid(),...v};state.shiftLogs.push(old);persistShiftDemo();return old}
- const {data,error}=await state.db.from('shift_logs').upsert(v,{onConflict:'workspace_id,work_date,shift_number,item_key',ignoreDuplicates:true}).select().maybeSingle();
- if(error)throw error;
- if(data)return data;
- const r=await state.db.from('shift_logs').select('*').eq('workspace_id',v.workspace_id).eq('work_date',v.work_date).eq('shift_number',v.shift_number).eq('item_key',key).single();if(r.error)throw r.error;return r.data;
-}
+async function afterShiftMutation(){await loadShiftCloud();render();saveSnapshot().catch(()=>{});}
+
 async function toggleShiftCheck(key,checked){
- if(!shiftItemsFor(state.shiftNumber).some(i=>i[0]===key))throw new Error('Checklist tidak sesuai shift');
- if(['sisir-harga','map-do-it'].includes(key))throw new Error('Pekerjaan ini selesai otomatis setelah semua foto dan ceklis per petugas lengkap.');
- if(!canPerformShiftItem(key))throw new Error('Tugas ini belum ditugaskan kepada akun Anda.');
- const old=await ensureShiftLog(key);
- if(photoRequiredFor(key)&&checked&&!hasValidShiftPhoto(old))throw new Error('Ambil foto dari kamera aplikasi terlebih dahulu untuk menyelesaikan pekerjaan ini.');
- const val={is_checked:checked,completed_at:checked?new Date().toISOString():null,completed_by:checked?state.user.id:null};
- if(state.mode==='demo')Object.assign(old,val);
- else{const {error}=await state.db.from('shift_logs').update(val).eq('id',old.id);if(error)throw error}
- await afterShiftMutation();notify(checked?'Pekerjaan dicentang selesai':'Pekerjaan dikembalikan belum selesai');
+ if(protectedShiftPoints.has(key)||!canPerformShiftItem(key))throw Error('Tugas ini belum ditugaskan kepada akun Anda.');
+ const old=shiftLog(key);
+ const pending=queueItems.some(x=>x.kind==='shift-photo'&&x.payload.key===key&&x.payload.day===cleanShiftDate()&&x.payload.shift===state.shiftNumber&&['waiting','sending'].includes(x.status));
+ if(photoRequiredFor(key)&&checked&&!hasValidShiftPhoto(old)&&!pending)throw Error('Ambil foto dari kamera terlebih dahulu.');
+ await queueOperation('shift-check',{...workScope(),key,checked,version:old?.updated_at||null,label:shiftItemTitle(key)});
+ render();notify('Checklist shift masuk antrean.');
 }
 async function saveShiftNote(key,note){
- if(!['map-do-it','general-cleaning'].includes(key))throw new Error('Pekerjaan ini tidak memerlukan catatan');
- if(!canPerformShiftItem(key))throw new Error('Tugas ini bukan tugas PIC Anda.');
- const old=await ensureShiftLog(key),val=String(note||'').trim().slice(0,300);
- if(state.mode==='demo')old.note=val;
- else{const r=await state.db.from('shift_logs').update({note:val}).eq('id',old.id);if(r.error)throw r.error}
- await afterShiftMutation();notify('Catatan pekerjaan disimpan');
+ if(key!=='general-cleaning'||!canPerformShiftItem(key))throw Error('Catatan hanya tersedia untuk PIC pekerjaan ini.');
+ await queueOperation('shift-note',{...workScope(),key,note:String(note||'').trim().slice(0,300),version:shiftLog(key)?.updated_at||null,label:'Catatan '+shiftItemTitle(key)});
+ notify('Catatan masuk antrean.');
 }
-async function uploadShiftProof(key,files,capturedAt=null){
- if(!(capturedAt instanceof Date)||!Number.isFinite(capturedAt.getTime()))throw new Error('Foto shift wajib diambil dari kamera aplikasi.');
- if(!files?.length)return;
- if(!canPerformShiftItem(key))throw new Error('Bukti hanya boleh diunggah oleh PIC tugas ini.');
- const valid=['image/jpeg','image/png','image/webp','image/heic','application/pdf'],old=await ensureShiftLog(key);let count=0;
- const itemTitle=shiftItemTitle(key,state.shiftNumber);
- for(const file of [...files]){
-  if(!valid.includes(file.type)||file.size>10*1024*1024){notify('Gunakan JPG, PNG, WebP, HEIC atau PDF maks. 10 MB',true);continue}
-  if(key==='foto-selisih'&&!file.type.startsWith('image/')){notify('Ceklis foto cetak selisih hanya menerima bukti berupa foto.',true);continue}
-  const isImage=file.type.startsWith('image/')&&file.type!=='image/heic';
-  const meta={userName:currentUserName(),shiftNumber:state.shiftNumber,itemLabel:itemTitle,areaLabel:'Checklist Shift',now:capturedAt};
-  if(state.mode==='demo'){
-   if(!isImage){notify('Demo hanya mendukung foto JPG, PNG atau WebP.',true);continue}
-   const stamped=await watermarkedImage(file,meta);state.shiftProofs.push({id:uid(),log_id:old.id,file_name:stamped.fileName,data_url:stamped.dataUrl,uploaded_by:state.user.id,mime_type:'image/jpeg',client_captured_at:capturedAt.toISOString(),created_at:new Date().toISOString()});count++;
-  }else{
-   const payload=isImage?await watermarkedImage(file,meta):{blob:file,mimeType:file.type,fileName:file.name};
-   const fname=(payload.fileName||file.name).replace(/[^a-zA-Z0-9_.-]/g,'_').slice(-85),path=`${state.workspace.id}/${old.id}/${uid()}-${fname}`;
-   const up=await state.db.storage.from('shift-evidence').upload(path,payload.blob,{contentType:payload.mimeType,upsert:false});if(up.error)throw up.error;
-   const r=await state.db.from('shift_evidence').insert({log_id:old.id,object_path:path,file_name:payload.fileName||file.name,mime_type:payload.mimeType||file.type,uploaded_by:state.user.id,client_captured_at:capturedAt.toISOString()});
-   if(r.error){await state.db.storage.from('shift-evidence').remove([path]);throw r.error}count++;
-  }
- }
- if(count){await afterShiftMutation();notify(`${count} bukti Shift ${state.shiftNumber} berhasil diunggah dengan timestamp`)}
+async function uploadShiftProof(key,files,capturedAt){
+ if(!canPerformShiftItem(key)||protectedShiftPoints.has(key))throw Error('Pilih pekerjaan yang menjadi tanggung jawab Anda.');
+ const title=shiftItemTitle(key);
+ await photoOperation('shift-photo',files,{...workScope(),key,label:title},capturedAt,{userName:currentUserName(),shiftNumber:state.shiftNumber,itemLabel:title,areaLabel:'Checklist Shift',now:capturedAt});
 }
-async function openShiftProof(id){const p=state.shiftProofs.find(x=>x.id===id);if(!p)return;
- if(state.mode==='demo'){if(p.data_url)window.open(p.data_url,'_blank');return}
- const tab=window.open('about:blank','_blank'),r=await state.db.storage.from('shift-evidence').createSignedUrl(p.object_path,120);if(r.error){tab?.close();throw r.error}if(tab)tab.location.href=r.data.signedUrl;
+async function openShiftProof(id){
+ const photo=state.shiftProofs.find(x=>x.id===id);
+ if(photo)await previewEvidence('shift-evidence',photo.object_path,photo.file_name);
 }
-async function hydrateShiftThumbs(){ /* Buka file dengan signed URL saat pengguna menekan lampiran. */ }
+
 async function saveShiftRoster(form){
  if(!isAdmin())throw new Error('Hanya admin yang dapat mengatur shift');
- const fd=new FormData(form),userId=String(fd.get('user_id')||''),start=new Date(String(fd.get('start_at'))),end=new Date(String(fd.get('end_at')));
+ const fd=new FormData(form),userId=String(fd.get('user_id')||''),start=new Date(String(fd.get('start_at'))+'+07:00'),end=new Date(String(fd.get('end_at'))+'+07:00');
  if(!state.members.some(m=>m.user_id===userId&&(m.status==='approved'||state.mode==='demo')))throw new Error('Anggota belum disetujui');
  if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start||end-start>20*3600000)throw new Error('Jam selesai harus setelah jam mulai, durasi maksimum 20 jam.');
  const v={workspace_id:state.workspace.id,user_id:userId,shift_number:state.shiftNumber,work_date:cleanShiftDate(),start_at:start.toISOString(),end_at:end.toISOString()};
@@ -1989,82 +1832,34 @@ function validateExtraPhoto(file){
  if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Pilih foto JPG, PNG, atau WebP.');
  if(file.size>8*1024*1024)throw new Error('Foto maksimal 8 MB. Kompres atau ambil ulang foto.');
 }
-function extraPath(kind,userId,file){
- const ext=file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg';
- return `${state.workspace.id}/${kind}/${userId}/${cleanShiftDate()}/${state.shiftNumber}/${uid()}.${ext}`;
-}
-async function uploadRackPhoto(id,files,capturedAt=null){
- if(!(capturedAt instanceof Date)||!Number.isFinite(capturedAt.getTime()))throw new Error('Foto rak wajib diambil dari kamera aplikasi.');
- const f=files?.[0];if(!f)return;validateExtraPhoto(f);
- const r=state.rackAssignments.find(x=>x.id===id&&x.is_active!==false);
- if(!r||!shiftScheduled().some(x=>x.user_id===r.user_id))throw new Error('Rak tidak terdaftar pada shift ini.');
- if(!shiftCanCheck()||(state.mode!=='demo'&&!isAdmin()&&r.user_id!==state.user?.id))throw new Error('Hanya PIC rak atau admin yang boleh mengunggah foto.');
- const hasPrevious=!!latestRackPhoto(id);
- const stamped=await watermarkedImage(f,{userName:currentUserName(),shiftNumber:state.shiftNumber,itemLabel:`Rak ${r.rack_name}`,areaLabel:`Sisir harga • PIC ${memberName(r.user_id)}`,now:capturedAt});
- const v={workspace_id:state.workspace.id,work_date:cleanShiftDate(),shift_number:state.shiftNumber,assignment_id:r.id,user_id:r.user_id,uploaded_by:state.user.id,file_name:stamped.fileName,mime_type:'image/jpeg',ai_status:'unavailable',ai_note:'',client_captured_at:capturedAt.toISOString()};
- if(state.mode==='demo'){
-  state.rackPhotos.push({id:uid(),...v,data_url:stamped.dataUrl,created_at:new Date().toISOString()});
-  const check=rackCheck(id);if(check&&!hasPrevious){check.is_checked=false;check.manual_note='';check.completed_at=null;check.completed_by=null;}
-  await afterShiftMutation();notify(`Rak ${r.rack_name}: foto kamera + crop + timestamp tersimpan. Periksa lalu centang.`);return;
- }
- if(state.photoSetupError)throw new Error(state.photoSetupError);
- const path=extraPath('rack',r.user_id,{type:'image/jpeg'});
- const up=await state.db.storage.from('shift-extra-evidence').upload(path,stamped.blob,{contentType:'image/jpeg',upsert:false});if(up.error)throw up.error;
- const ins=await state.db.from('shift_rack_photos').insert({...v,object_path:path}).select().single();
- if(ins.error){await state.db.storage.from('shift-extra-evidence').remove([path]);throw ins.error}
- const check=rackCheck(id);if(check&&!hasPrevious){const reset=await state.db.from('shift_rack_checks').update({is_checked:false,completed_at:null,completed_by:null,manual_note:''}).eq('id',check.id);if(reset.error)throw reset.error}
- await afterShiftMutation();notify(`Rak ${r.rack_name}: foto tersimpan di cloud. Periksa label harga secara langsung lalu centang selesai.`);
+
+async function uploadRackPhoto(id,files,capturedAt){
+ const file=files?.[0];if(!file)return;validateExtraPhoto(file);
+ const rack=state.rackAssignments.find(r=>r.id===id&&r.is_active!==false);
+ if(!rack||!shiftScheduled().some(r=>r.user_id===rack.user_id)||(!isAdmin()&&rack.user_id!==state.user.id))throw Error('Rak tidak ditugaskan kepada akun Anda.');
+ const title='Rak '+rack.rack_name;
+ await photoOperation('rack-photo',[file],{...workScope(),target:id,person:rack.user_id,label:title},capturedAt,{userName:currentUserName(),shiftNumber:state.shiftNumber,itemLabel:title,areaLabel:'Sisir Harga · PIC '+memberName(rack.user_id),now:capturedAt});
 }
 
-async function uploadMapPhoto(userId,files,capturedAt=null){
- if(!(capturedAt instanceof Date)||!Number.isFinite(capturedAt.getTime()))throw new Error('Foto Map Do It wajib diambil dari kamera aplikasi.');
- const f=files?.[0];if(!f)return;validateExtraPhoto(f);
- const scheduled=shiftScheduled().some(r=>r.user_id===userId);
- if(!scheduled)throw new Error('Karyawan tidak masuk shift yang dipilih.');
- if(!shiftCanCheck()||(state.mode!=='demo'&&!isAdmin()&&state.user?.id!==userId))throw new Error('Hanya petugas tersebut atau admin yang dapat mengirim foto.');
- const note=String((activeCamera?.kind==='map'&&activeCamera.id===userId?activeCamera.mapNote:document.querySelector(`[data-map-note="${userId}"]`)?.value)||'').trim().slice(0,100);
- if(note.length<2)throw new Error('Isi kode/nama rak yang dikerjakan sebelum upload Map Do It.');
- 
- const stamped=await watermarkedImage(f,{userName:currentUserName(),shiftNumber:state.shiftNumber,itemLabel:'Map Do It',areaLabel:`Rak ${note} • PIC ${memberName(userId)}`,now:capturedAt});
- const v={workspace_id:state.workspace.id,work_date:cleanShiftDate(),shift_number:state.shiftNumber,user_id:userId,uploaded_by:state.user.id,rack_note:note,file_name:stamped.fileName,mime_type:'image/jpeg',client_captured_at:capturedAt.toISOString()};
- if(state.mode==='demo'){
-  const obj={id:uid(),...v,data_url:stamped.dataUrl,created_at:new Date().toISOString()};
-  state.mapPhotos.push(obj);
-  await afterShiftMutation();notify(`Map Do It ${memberName(userId)}: foto + timestamp diterima`);return;
- }
- if(state.photoSetupError)throw new Error(state.photoSetupError);
- const path=extraPath('map',userId,{type:'image/jpeg'}),up=await state.db.storage.from('shift-extra-evidence').upload(path,stamped.blob,{contentType:'image/jpeg',upsert:false});if(up.error)throw up.error;
- const oldPrimary=state.mapPhotos.find(x=>x.work_date===v.work_date&&x.shift_number===v.shift_number&&x.user_id===v.user_id&&!x.tm_is_extra);
- const ins=oldPrimary
-  ?await state.db.from('shift_map_photo_extras').insert({...v,object_path:path}).select().single()
-  :await state.db.from('shift_map_photos').upsert({...v,object_path:path},{onConflict:'workspace_id,work_date,shift_number,user_id'}).select().single();
- if(ins.error){await state.db.storage.from('shift-extra-evidence').remove([path]);throw ins.error}
- await afterShiftMutation();notify(`Map Do It: ${mapProgress().done}/${mapProgress().total} petugas sudah upload foto`);
+async function uploadMapPhoto(userId,files,capturedAt){
+ const file=files?.[0];if(!file)return;validateExtraPhoto(file);
+ if(!shiftScheduled().some(r=>r.user_id===userId)||(!isAdmin()&&state.user.id!==userId))throw Error('Petugas tidak masuk shift ini.');
+ const note=String(activeCamera?.mapNote||'').trim().slice(0,100);
+ if(note.length<2)throw Error('Isi kode atau nama rak terlebih dahulu.');
+ await photoOperation('map-photo',[file],{...workScope(),person:userId,note,label:'Map Do It · '+note},capturedAt,{userName:currentUserName(),shiftNumber:state.shiftNumber,itemLabel:'Map Do It',areaLabel:'Rak '+note,now:capturedAt});
 }
 async function openExtraProof(kind,id){
- const photo=kind==='rack'?state.rackPhotos.find(p=>p.id===id):kind==='map'?state.mapPhotos.find(p=>p.id===id):null;
- if(!photo)return;
- if(state.mode==='demo'){if(photo.data_url)window.open(photo.data_url,'_blank','noopener');return}
- const tab=window.open('about:blank','_blank'),res=await state.db.storage.from('shift-extra-evidence').createSignedUrl(photo.object_path,120);
- if(res.error){tab?.close();throw res.error}
- if(tab)tab.location.href=res.data.signedUrl;
+ const photo=(kind==='rack'?state.rackPhotos:state.mapPhotos).find(x=>x.id===id);
+ if(photo)await previewEvidence('shift-extra-evidence',photo.object_path,photo.file_name);
 }
 async function toggleRackCheck(id,checked){
- if(state.rackError)throw new Error(state.rackError);
- const r=state.rackAssignments.find(x=>x.id===id&&x.is_active!==false);
- if(!r||!shiftScheduled().some(x=>x.user_id===r.user_id))throw new Error('Rak bukan bagian dari petugas yang masuk shift ini.');
- if(!shiftCanCheck()||(state.mode!=='demo'&&!isAdmin()&&state.user?.id!==r.user_id))throw new Error('Hanya PIC rak atau admin yang dapat menceklis.');
- const photo=latestRackPhoto(id);if(checked&&!photo?.client_captured_at)throw new Error('Foto rak v7 wajib diambil ulang dari kamera sebelum checklist.');
- let manual='';
- if(checked){
-  const confirmed=confirm(`Apakah Anda telah memeriksa LANGSUNG seluruh label harga di rak ${r.rack_name}, dan memastikan tidak ada label yang belum diperbaiki? Pilih OK jika benar-benar sudah selesai.`);
-  if(!confirmed)throw new Error('Checklist belum ditandai. Periksa dan perbaiki label harga dahulu.');
-  manual='PIC mengonfirmasi pemeriksaan langsung seluruh label harga rak.';
- }
- const v={workspace_id:state.workspace.id,work_date:cleanShiftDate(),shift_number:state.shiftNumber,assignment_id:id,user_id:r.user_id,is_checked:checked,completed_at:checked?new Date().toISOString():null,completed_by:checked?state.user.id:null,manual_note:checked?manual:''};
- if(state.mode==='demo'){let old=rackCheck(id);if(old)Object.assign(old,v);else state.rackChecks.push({id:uid(),...v})}
- else{const res=await state.db.from('shift_rack_checks').upsert(v,{onConflict:'workspace_id,work_date,shift_number,assignment_id'});if(res.error)throw res.error}
- await afterShiftMutation();notify(checked?'Rak selesai, foto dan konfirmasi manual tercatat di cloud.':'Checklist harga rak dibatalkan.');
+ const rack=state.rackAssignments.find(r=>r.id===id&&r.is_active!==false);
+ if(!rack||!shiftScheduled().some(r=>r.user_id===rack.user_id)||(!isAdmin()&&rack.user_id!==state.user.id))throw Error('Rak tidak ditugaskan kepada akun Anda.');
+ const pending=queueItems.some(x=>x.kind==='rack-photo'&&x.payload.target===id&&x.payload.day===cleanShiftDate()&&x.payload.shift===state.shiftNumber&&['waiting','sending'].includes(x.status));
+ if(checked&&!latestRackPhoto(id)?.client_captured_at&&!pending)throw Error('Ambil foto rak terlebih dahulu.');
+ if(checked&&!confirm('Sudah memeriksa dan memperbaiki seluruh label harga rak ini?')){render();return;}
+ await queueOperation('rack-check',{...workScope(),target:id,person:rack.user_id,checked,version:rackCheck(id)?.updated_at||null,label:'Checklist rak '+rack.rack_name});
+ render();notify('Checklist rak masuk antrean.');
 }
 function urlBase64ToUint8Array(base64){const pad='='.repeat((4-base64.length%4)%4),raw=atob((base64+pad).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0));}
 
@@ -2111,6 +1906,7 @@ function tmNativeBuildReminders(){
    const imported=people.some(p=>p.schedule?.[day]===code);
    const fromRoster=state.shiftRoster.some(r=>r.user_id===state.user?.id&&r.work_date===day&&Number(r.shift_number)===s);
    if(!imported&&!fromRoster)continue;
+   if(day===cleanShiftDate()){const assigned=shiftItemsFor(s).filter(([key])=>canPerformShiftItem(key,s)&&(key!=='sisir-harga'||rackProgressForScope(s,false).total>0));if(assigned.length&&assigned.every(([key])=>shiftItemDone(key,s)))continue;}
    const key=day+':'+s;if(shiftsSeen.has(key))continue;shiftsSeen.add(key);
    const [sh,sm,eh,em]=shiftClock[s];let begin=tmNativeDateAt(day,sh,sm);let finish=tmNativeDateAt(day,eh,em);
    if(finish<=begin)finish=new Date(finish.getTime()+86400000);
@@ -2209,6 +2005,347 @@ function exportShiftCSV(allShifts=false){
  }
  const csv='\uFEFF'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=`TaskMate-${allShifts?'Semua-Shift':'Shift-'+state.shiftNumber}-${cleanShiftDate()}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);notify('Rekap checklist berhasil diekspor');
+}
+
+const local=window.TaskMateRetail;
+const accountEmail=nik=>nik+'@taskmate.invalid';
+const nikValid=nik=>/^[0-9]{1,30}$/.test(nik);
+const snapshotFields=['workspace','workspaces','members','profiles','tasks','checks','evidence','shiftDate','shiftNumber','shiftRoster','shiftLogs','shiftAdmins','shiftPics','shiftTaskVersions','shiftProofs','rackAssignments','rackChecks','rackPhotos','mapPhotos','staffLinks','shiftReady','lastSync','gate','dashboardRows','dashboardRoster','dashboardDate','loadedShiftDay'];
+const SNAPSHOT_MAX_AGE=24*3600e3;
+let queueItems=[],queueOwner=null,draining=null,queueTimer=null,uploadProgress={};
+let dashboardRead=0,reportRead=0,galleryRead=0;
+
+function displayName(id){
+ const person=getProfile(id);
+ return person?.nik?`${person.full_name} · ${person.nik}`:memberName(id);
+}
+function resetUserData(){
+ unsubscribe();
+ closeCamera();
+ thumbObserver?.disconnect();thumbCache.clear();
+ if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+ tmInnerScrollMemory.clear();
+ queueItems=[];queueOwner=null;uploadProgress={};
+ IMPORTED={...window.TASKMATE_IMPORTED,staff:[]};
+ for(const field of snapshotFields){
+  if(Array.isArray(state[field]))state[field]=[];
+ }
+ Object.assign(state,{workspace:null,gate:null,modal:null,lastSync:null,shiftReady:false,shiftError:'',photoReportError:'',photoReportItems:[],photoReportLoaded:false,photoReportWorkspaceId:null,performanceRows:[],dashboardRows:[],dashboardRoster:[],dashboardFetched:null,dashboardLoading:false,dashboardError:'',performanceError:'',photoReportBusy:false,loadedShiftDay:null,credentials:null,employeeQuery:'',dashboardPerson:'all',dashboardShift:'all',dashboardDate:localDay(),shiftDate:localDay(),shiftNumber:1,photoReportDate:localDay(),photoReportShift:'all',photoReportPic:'all',photoReportType:'all',photoReportSearch:'',shiftView:'mine',offlineSnapshot:false});
+ ++dashboardRead;++reportRead;++galleryRead;
+}
+async function saveSnapshot(){
+ if(!state.user||!state.gate?.active||state.gate.mustChange||!state.workspace||state.offlineSnapshot||!state.shiftReady)return;
+ const data=Object.fromEntries(snapshotFields.map(k=>[k,state[k]]));
+ data.imported=IMPORTED;
+ await local.saveSnapshot({owner:state.user.id,savedAt:Date.now(),data});
+}
+async function useSnapshot(owner){
+ const snapshot=await local.getSnapshot(owner);
+ if(state.user?.id!==owner||!snapshot||Date.now()-snapshot.savedAt>SNAPSHOT_MAX_AGE)return false;
+ const {imported,...data}=snapshot.data;
+ if(!data.gate?.active||data.gate.mustChange)return false;
+ Object.assign(state,data,{offlineSnapshot:true});
+ IMPORTED=imported;
+ await readQueue();
+ return true;
+}
+async function accounts(body){
+ const session=await state.db.auth.getSession();
+ if(session.error||!session.data.session)throw Error('Masuk kembali untuk mengelola akun.');
+ const {url,key}=config();
+ const response=await fetch(url+'/functions/v1/taskmate-accounts',{
+  method:'POST',
+  headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.data.session.access_token,apikey:key},
+  body:JSON.stringify({workspace:state.workspace?.id,...body}),
+ });
+ let data;try{data=await response.json()}catch{throw Error('API akun tidak dapat dihubungi.')}
+ if(!response.ok)throw Error(data.error||'Operasi akun gagal.');
+ return data;
+}
+const passwordInput=(name,label,autocomplete,min=1)=>`<label class="tm-retail-field">${esc(label)}<span class="tm-auth-pass"><input class="field" type="password" name="${name}" minlength="${min}" maxlength="72" autocomplete="${autocomplete}" required><button class="btn outline sm" type="button" data-action="password-visibility" aria-pressed="false">Tampilkan</button></span></label>`;
+function retailAuth(title,description,body){
+ return `<div class="auth-wrap"><div class="auth-card"><div class="auth-brand"><span>✓</span> TaskMate</div><h1>${esc(title)}</h1><p>${esc(description)}</p>${body}</div></div>`;
+}
+function changePasswordPage(){
+ return retailAuth('Ganti password awal','Pilih password baru untuk membuka akses ke pekerjaan.',`<form id="tm-password-form" class="tm-retail-grid">${passwordInput('current','Password saat ini','current-password')}${passwordInput('password','Password baru','new-password',12)}${passwordInput('confirmation','Ulangi password baru','new-password',12)}<button class="btn primary block" type="submit">Simpan password</button></form><button class="btn outline block" data-action="logout">Keluar</button>`);
+}
+function employeeForm(person){
+ return modalFrame(person?'Edit karyawan':'Tambah karyawan',person?'Ubah nama atau NIK. Karyawan masuk ulang jika NIK berubah.':'Admin menerima password awal untuk disampaikan secara privat.',`<form id="tm-employee-form" data-user="${esc(person?.id||'')}" class="tm-retail-grid">
+ <label class="tm-retail-field">NIK<input class="field" name="nik" value="${esc(person?.nik||'')}" inputmode="numeric" pattern="[0-9]{1,30}" maxlength="30" required></label>
+ <label class="tm-retail-field">Nama<input class="field" name="name" minlength="2" maxlength="100" value="${esc(person?.full_name||'')}" required></label>
+ <button class="btn primary block" type="submit">${person?'Simpan perubahan':'Buat akun'}</button></form>`);
+}
+function resetPasswordModal(){state.modal={type:'password'};render()}
+function passwordModal(){
+ return modalFrame('Ganti password','Gunakan minimal 12 karakter dan sertakan huruf serta angka.',`<form id="tm-password-form" class="tm-retail-grid">${passwordInput('current','Password saat ini','current-password')}${passwordInput('password','Password baru','new-password',12)}${passwordInput('confirmation','Ulangi password baru','new-password',12)}<button type="submit" class="btn primary">Simpan password</button></form>`);
+}
+function credentialsModal(){
+ const rows=state.credentials||[];
+ return modalFrame('Hasil pengelolaan akun','Sampaikan password sementara hanya kepada pemilik akun.',`<div class="tm-retail-scroll"><table class="tm-retail-table"><thead><tr><th>NIK</th><th>Password sementara / status</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.nik)}</td><td>${esc(r.password||r.error)}</td></tr>`).join('')}</tbody></table></div>`,
+ `<button class="btn primary" data-action="close-modal">Selesai</button>`);
+}
+async function createEmployees(rows){
+ const results=[];
+ for(let i=0;i<rows.length;i+=20){
+  const batch=rows.slice(i,i+20);
+  try{const response=await accounts({action:'create',employees:batch});results.push(...response.results)}
+  catch(e){results.push(...batch.map(r=>({nik:r.nik,error:errMessage(e)})))}
+ }
+ state.credentials=results;
+ state.modal={type:'credentials'};
+ try{await refreshCloud()}catch(e){showError(e);render()}
+}
+async function employeeImport(file){
+ if(!isAdmin()||!file)return;
+ if(!/\.(xlsx|xls)$/i.test(file.name)||file.size>3*1024*1024)throw Error('Pilih Excel .xlsx atau .xls hingga 3 MB.');
+ await local.library('xlsx');
+ const book=XLSX.read(await file.arrayBuffer(),{type:'array'});
+ const rows=window.TASKMATE_EXCEL.parseEmployees(book);
+ if(confirm(`Buat akun untuk ${rows.length} karyawan dari Excel?`))await createEmployees(rows);
+}
+function employeeList(){
+ const q=(state.employeeQuery||'').toLocaleLowerCase('id');
+ const people=state.members.filter(m=>m.role==='member').map(m=>getProfile(m.user_id)).filter(Boolean);
+ return people.filter(p=>(p.full_name+' '+p.nik).toLocaleLowerCase('id').includes(q)).map(p=>`<div class="tm-retail-row"><div><strong>${esc(p.full_name)}</strong><small>NIK ${esc(p.nik)} · ${p.active?(p.must_change_password?'Aktif · ganti password awal':'Aktif'):'Nonaktif'}</small></div><div class="tm-retail-actions"><button class="btn outline sm" data-action="employee-edit" data-id="${p.id}">Edit</button><button class="btn outline sm" data-action="employee-reset" data-id="${p.id}">Reset password</button><button class="btn ${p.active?'danger':'soft'} sm" data-action="employee-toggle" data-id="${p.id}">${p.active?'Nonaktifkan':'Aktifkan'}</button></div></div>`).join('')||'<p class="small muted">Tidak ada karyawan untuk pencarian ini.</p>';
+}
+async function employeeAction(id,action){
+ const person=getProfile(id);
+ if(!isAdmin()||!person)return;
+ if(!confirm(`${action==='reset'?'Reset password':action==='activate'?'Aktifkan':'Nonaktifkan'} ${person.full_name}?`))return;
+ const data=await accounts({action,user:id});
+ if(action==='reset'){state.credentials=[{nik:person.nik,password:data.password}];state.modal={type:'credentials'}}
+ await refreshCloud();
+ if(action!=='reset')notify('Status akun diperbarui.');
+}
+function queueLabel(item){
+ return item.payload.label||item.payload.filename||'Perubahan pekerjaan';
+}
+function repaintQueue(){
+ const count=queueItems.filter(x=>x.status!=='done').length;
+ const badge=document.querySelector('[data-retail-net]');
+ if(badge)badge.textContent=`${!navigator.onLine||state.offlineSnapshot?'Offline':'Online'} · ${count} antrean`;
+ const panel=document.querySelector('#tm-queue-rows');
+ if(!panel)return;
+ const labels={waiting:'Menunggu',sending:'Mengunggah / menyinkronkan',done:'Berhasil',failed:'Gagal',conflict:'Konflik'};
+ panel.innerHTML=queueItems.map(x=>`<div class="tm-retail-row"><div><strong>${esc(queueLabel(x))}</strong><small class="${['failed','conflict'].includes(x.status)?'tm-queue-error':''}">${labels[x.status]||labels.waiting}${x.error?' · '+esc(x.error):''}</small>${x.blob&&x.status==='sending'?`<progress data-queue-progress="${x.id}" max="100" value="${uploadProgress[x.id]||0}" aria-label="Progres upload"></progress>`:''}</div><div class="tm-retail-actions">${x.status==='failed'?'<button class="btn outline sm" data-action="retry-item" data-id="'+x.id+'">Coba lagi</button>':''}${(x.status==='conflict'||x.status==='failed')&&!x.blob?'<button class="btn outline sm" data-action="discard-item" data-id="'+x.id+'">Abaikan perubahan</button>':''}</div></div>`).join('')||'<p class="small muted">Antrean kosong.</p>';
+}
+async function readQueue(){
+ const owner=state.user?.id;
+ if(!owner)return;
+ const entries=await local.list(owner);
+ if(state.user?.id!==owner)return;
+ queueOwner=owner;
+ queueItems=entries.filter(x=>x.workspace===state.workspace?.id).sort((a,b)=>a.created-b.created);
+ repaintQueue();
+}
+function queuePanel(){
+ return `<details class="panel tm-retail-panel tm-queue-menu" ${state.queueOpen?'open':''}><summary>Antrean sinkronisasi</summary><p class="small muted">Konflik memakai data server. Periksa hasil terbaru sebelum mengulang perubahan.</p><div class="tm-queue-detail" id="tm-queue-rows"></div></details>`;
+}
+function queueLater(){
+ clearTimeout(queueTimer);
+ if(navigator.onLine&&state.workspace&&state.gate?.active&&!state.gate.mustChange){
+  queueTimer=setTimeout(()=>drainQueue().catch(showError),350);
+ }
+}
+function queueScope(kind,payload){
+ const target=payload.key||payload.target;
+ return [kind,payload.day,payload.shift,target].join(':');
+}
+async function queueOperation(kind,payload,blob=null){
+ if(!state.user||!state.workspace||!state.gate?.active||state.gate.mustChange)throw Error('Masuk dengan akun aktif.');
+ const owner=state.user.id,workspace=state.workspace.id;
+ let id=crypto.randomUUID();
+ if(blob){
+  const {label,filename,...identity}=payload;
+  id=await local.photoId(owner,workspace,kind,identity,blob);
+  if(await local.get(owner,id))return;
+ }else{
+  const prior=(await local.list(owner)).find(x=>x.workspace===workspace&&queueScope(x.kind,x.payload)===queueScope(kind,payload)&&x.status!=='done');
+  if(prior)throw Error('Perubahan untuk item ini masih dalam antrean. Cek status sinkronisasi.');
+ }
+ await local.put({id,owner,workspace,kind,payload,blob,created:Date.now(),status:'waiting'});
+ if(blob)navigator.storage?.persist?.().catch(()=>{});
+ await readQueue();
+ queueLater();
+}
+function retryable(error){
+ if(typeof error?.transient==='boolean')return error.transient;
+ return error?.name==='TypeError'||/failed to fetch|network|connection|offline/i.test(errMessage(error))||['401','429','500','502','503','504','PGRST000','PGRST001','PGRST002','PGRST003','PGRST301','PGRST303','57014','55P03','40001','40P01'].includes(String(error?.code??''));
+}
+async function drainQueue(){
+ if(draining||!navigator.onLine||state.offlineSnapshot||!state.workspace||!state.gate?.active||state.gate.mustChange)return;
+ const uid=state.user?.id, workspace=state.workspace.id;
+ if(!uid)return;
+ const work=async()=>{
+  if(queueOwner!==uid)await readQueue();
+  const pending=queueItems.filter(x=>['waiting','sending'].includes(x.status));
+  if(!pending.length)return;
+  const session=await state.db.auth.getSession();
+  if(session.error||session.data.session?.user?.id!==uid)return;
+  let confirmed=false;
+  for(const item of pending){
+   if(!navigator.onLine||state.user?.id!==uid||state.workspace?.id!==workspace)break;
+   item.status='sending';item.error='';await local.put(item);repaintQueue();
+   try{
+    if(item.blob)await local.upload(config(),session.data.session.access_token,item,pct=>{
+     uploadProgress[item.id]=pct;
+     const element=document.querySelector(`[data-queue-progress="${item.id}"]`);
+     if(element)element.value=pct;
+    });
+    if(state.user?.id!==uid||state.workspace?.id!==workspace){item.status='waiting';await local.put(item);break;}
+    const {data,error}=await state.db.rpc('tm_apply_operation',{p_workspace:workspace,p_id:item.id,p_kind:item.kind,p_data:item.payload});
+    if(error)throw error;
+    if(data?.confirmed!==true)throw Error('Server belum mengonfirmasi pekerjaan.');
+    await local.put({...item,blob:null,status:'done',confirmedAt:Date.now()});
+    confirmed=true;
+   }catch(error){
+    item.status=error?.code==='TM409'?'conflict':retryable(error)?'waiting':'failed';
+    item.error=errMessage(error);
+    await local.put(item);
+    if(item.status==='waiting')break;
+   }finally{delete uploadProgress[item.id]}
+  }
+  for(const entry of queueItems){
+   if(entry.status==='done'&&Date.now()-entry.confirmedAt>7*86400e3&&!entry.kind.endsWith('-photo'))await local.remove(uid,entry.id);
+  }
+  if(state.user?.id!==uid||state.workspace?.id!==workspace)return;
+  await readQueue();
+  if(confirmed||pending.some(x=>x.status==='conflict')){
+   state.dashboardFetchedAt=0;
+   await refreshCloud();
+   if(state.tab==='reports'){await loadPerformance();await loadPhotoReport()}
+  }
+ };
+ draining=work();
+ try{await draining}finally{draining=null;}
+}
+async function photoOperation(kind,files,options,capturedAt,meta){
+ const allowed=['image/jpeg','image/png','image/webp','image/heic','application/pdf'];
+ for(const file of files){
+  if(!allowed.includes(file.type)||file.size>10*1024*1024)throw Error('Gunakan JPG, PNG, WebP, HEIC atau PDF maks. 10 MB.');
+  const isImage=file.type.startsWith('image/');
+  if(isImage&&(!(capturedAt instanceof Date)||!Number.isFinite(capturedAt.getTime())))throw Error('Ambil foto dari kamera TaskMate.');
+  const data=isImage&&file.type!=='image/heic'?await watermarkedImage(file,meta):{blob:file,mimeType:file.type,fileName:file.name};
+  await queueOperation(kind,{...options,mime:data.mimeType,filename:data.fileName,captured:capturedAt?.toISOString()||null},data.blob);
+ }
+}
+const workScope=()=>({day:cleanShiftDate(),shift:state.shiftNumber});
+async function activeRoster(){
+ const requested=new URLSearchParams(location.search).has('shift');
+ if(requested)return;
+ const r=await state.db.rpc('tm_active_roster',{p_workspace:state.workspace.id});
+ if(r.error)throw r.error;
+ if(r.data?.[0]){state.shiftDate=r.data[0].work_date;state.shiftNumber=r.data[0].shift_number}
+}
+function summarize(rows){
+ const done=rows.filter(x=>x.done).length;
+ return {total:rows.length,done,waiting:rows.length-done,pct:rows.length?Math.round(done/rows.length*100):null,photos:rows.reduce((a,x)=>a+Number(x.evidence_count||0),0)};
+}
+async function queryPerformance(from,to){
+ const wid=state.workspace?.id, user=state.user?.id, all=[];
+ if(!wid||!navigator.onLine||state.offlineSnapshot)throw Error('Sambungkan internet untuk membuka rekap periode ini.');
+ for(let offset=0;;offset+=500){
+  const {data,error}=await state.db.rpc('tm_performance',{p_workspace:wid,p_from:from,p_to:to}).range(offset,offset+499);
+  if(error)throw error;
+  if(state.workspace?.id!==wid||state.user?.id!==user)throw Error('Sesi telah berubah.');
+  all.push(...data);
+  if(data.length<500)return all;
+ }
+}
+async function refreshDashboard(force=false){
+ if(!state.workspace||state.offlineSnapshot||!navigator.onLine){state.dashboardLoading=false;if(state.tab==='home')render();return}
+ const id=++dashboardRead;
+ const day=state.dashboardDate||localDay();
+ if(!force&&state.dashboardFetched===day&&Date.now()-(state.dashboardFetchedAt||0)<15000)return;
+ state.dashboardLoading=true;
+ try{
+  const today=localDay();
+  const rosterQuery=state.db.from('shift_roster').select('work_date,shift_number,start_at,end_at').eq('workspace_id',state.workspace.id).eq('user_id',state.user.id).gte('work_date',dayOffset(today,-1)).lte('work_date',today).order('start_at');
+  const [rows,roster]=await Promise.all([queryPerformance(day,day),rosterQuery]);
+  if(roster.error)throw roster.error;
+  if(id!==dashboardRead)return;
+  state.dashboardRows=rows;state.dashboardRoster=roster.data||[];state.dashboardFetched=day;state.dashboardFetchedAt=Date.now();state.dashboardError='';
+ }catch(e){if(id===dashboardRead){state.dashboardRows=[];state.dashboardError=errMessage(e);}}
+ finally{if(id===dashboardRead){state.dashboardLoading=false;if(state.tab==='home')render();}}
+}
+function retailDashboard(){
+ const admin=isAdmin(),profile=getProfile(state.user.id)||state.gate,day=state.dashboardDate||localDay();
+ const rows=(state.dashboardRows||[]).filter(r=>r.work_date===day&&(admin?(state.dashboardShift==='all'||String(r.shift_number)===state.dashboardShift)&&(state.dashboardPerson==='all'||r.person===state.dashboardPerson):r.person===state.user.id));
+ const totals=summarize(rows),recent=rows.filter(r=>r.activity).sort((a,b)=>String(b.activity).localeCompare(a.activity)).slice(0,6);
+ const roster=state.dashboardRoster||[];
+ const active=roster.find(r=>Date.now()>=Date.parse(r.start_at)&&Date.now()<Date.parse(r.end_at));
+ const cameraTask=shiftItemsFor(state.shiftNumber).find(([key])=>!protectedShiftPoints.has(key)&&canPerformShiftItem(key));
+ const cameraGeneral=state.tasks.find(t=>t.assignee_id===state.user.id&&t.status!=='done');
+ const cameraMap=canPerformShiftItem('map-do-it');
+ const people=state.members.filter(m=>getProfile(m.user_id)?.active);
+ return `<section class="tm-retail-hero"><h2>${admin?'Dashboard Admin':esc(profile.full_name||profile.name||'Karyawan')}</h2><p>${admin?esc(state.workspace.name):'NIK '+esc(profile.nik)+' · '+(active?'Shift '+active.shift_number+' sedang berjalan':'Tidak ada shift aktif')}</p><div class="tm-retail-actions"><button class="btn" data-action="tab" data-tab="shift">Checklist shift</button>${cameraTask?`<button class="btn" data-action="camera-open" data-kind="shift" data-id="${esc(cameraTask[0])}">Kamera</button>`:cameraGeneral?`<button class="btn" data-action="camera-open" data-kind="task" data-id="${cameraGeneral.id}">Kamera</button>`:cameraMap?`<button class="btn" data-action="camera-open" data-kind="map" data-prompt="rack" data-id="${state.user.id}">Kamera</button>`:''}</div></section>
+ ${admin?`<section class="panel tm-retail-panel tm-retail-grid"><label class="tm-retail-field">Tanggal<input class="field" id="dashboard-date" type="date" value="${esc(day)}"></label><label class="tm-retail-field">Shift<select class="field" id="dashboard-shift">${[['all','Semua shift'],['0','Tugas umum'],['1','Shift 1'],['2','Shift 2'],['3','Shift 3']].map(([v,l])=>`<option value="${v}" ${state.dashboardShift===v?'selected':''}>${l}</option>`).join('')}</select></label><label class="tm-retail-field">Karyawan<select class="field" id="dashboard-person"><option value="all">Semua karyawan</option>${state.members.map(m=>`<option value="${m.user_id}" ${state.dashboardPerson===m.user_id?'selected':''}>${esc(displayName(m.user_id))}</option>`).join('')}</select></label></section>`:''}
+ ${state.dashboardLoading?'<div class="tm-retail-skeleton" role="status" aria-label="Memuat dashboard"></div>':state.dashboardError?`<p class="notice">${esc(state.dashboardError)}</p>`:`<section class="metrics">${admin?metric('Karyawan aktif',people.filter(m=>m.role==='member').length,'●','green','Akun aktif'):''}${metric('Tugas',totals.total,'▤','','Tanggung jawab')}${metric('Selesai',totals.done,'✓','green','Terkonfirmasi')}${metric('Belum selesai',totals.waiting,'○','amber','Perlu tindakan')}${metric('Pencapaian',totals.pct==null?'—':totals.pct+'%','↗','','Dari tanggung jawab terjadwal')}${metric('Dokumentasi',totals.photos,'▧','','Bukti terverifikasi')}</section>
+ ${admin?`<div class="tm-retail-grid">${shiftNumbers.filter(s=>state.dashboardShift==='all'||state.dashboardShift===String(s)).map(s=>{const n=summarize(rows.filter(r=>r.shift_number===s));return `<section class="panel tm-retail-panel"><h3>Shift ${s}</h3><p>${n.done} dari ${n.total} selesai</p><progress max="100" value="${n.pct||0}"></progress></section>`}).join('')}</div>`:''}
+ <section class="panel tm-retail-panel"><h3>${admin?'Aktivitas terbaru':'Jadwal hari ini'}</h3>${admin?(recent.map(x=>`<div class="tm-retail-row"><div><strong>${esc(x.title)}</strong><small>${esc(displayName(x.person))} · ${esc(niceTime(x.activity))}</small></div><span class="status-pill ${x.done?'done':'todo'}">${x.done?'Selesai':'Belum selesai'}</span></div>`).join('')||'<p class="small muted">Belum ada aktivitas untuk filter ini.</p>'):(roster.filter(r=>r.work_date===localDay()||r===active).map(r=>`<div class="tm-retail-row"><strong>Shift ${r.shift_number}</strong><span>${esc(niceTime(r.start_at))} hingga ${esc(niceTime(r.end_at))}</span></div>`).join('')||'<p class="small muted">Belum ada jadwal yang dapat ditampilkan.</p>')}</section>
+ ${admin?`<section class="panel tm-retail-panel"><h3>Pekerjaan tertunda</h3>${rows.filter(r=>!r.done).slice(0,20).map(r=>`<div class="tm-retail-row"><strong>${esc(r.title)}</strong><small>${esc(displayName(r.person))}${r.shift_number?' · Shift '+r.shift_number:''}</small></div>`).join('')||'<p class="small muted">Tidak ada tanggung jawab tertunda untuk filter ini.</p>'}</section>`:''}`}${queuePanel()}`;
+}
+function dayOffset(day,offset){
+ const d=new Date(day+'T12:00:00Z');
+ d.setUTCDate(d.getUTCDate()+offset);
+ return d.toISOString().slice(0,10);
+}
+async function loadPerformance(){
+ const id=++reportRead, today=localDay(),days={today:0,week:6,month:29}[state.reportRange]??29;
+ state.performanceLoading=true;
+ try{
+  const rows=await queryPerformance(dayOffset(today,-days),today);
+  if(id===reportRead){state.performanceRows=rows;state.performanceError='';}
+ }catch(e){if(id===reportRead){state.performanceRows=[];state.performanceError=errMessage(e);}}
+ finally{if(id===reportRead){state.performanceLoading=false;if(state.tab==='reports')render();}}
+}
+function performanceGroups(rows){
+ const map=new Map();
+ for(const r of rows){
+  const row=map.get(r.person)||{id:r.person,done:0,total:0,photos:0};
+  row.total++;row.done+=Number(r.done);row.photos+=Number(r.evidence_count||0);map.set(r.person,row);
+ }
+ return Array.from(map.values()).sort((a,b)=>b.done/b.total-a.done/a.total||b.done-a.done||displayName(a.id).localeCompare(displayName(b.id),'id'));
+}
+function performancePanel(){
+ const rows=state.performanceRows||[],groups=performanceGroups(rows);
+ return `<section class="panel tm-retail-panel"><div class="section-header"><div><h2>${isAdmin()?'Ranking pencapaian':'Pencapaian saya'}</h2><p>Persentase dari tugas umum, PIC checklist, rak, dan Map Do It yang menjadi tanggung jawab petugas.</p></div><button class="btn outline sm" data-action="export-performance" ${rows.length&&!state.performanceLoading?'':'disabled'}>Unduh Excel</button></div>
+ ${state.performanceLoading?'<div class="tm-retail-skeleton" role="status" aria-label="Memuat laporan"></div>':state.performanceError?`<p class="notice">${esc(state.performanceError)}</p>`:!groups.length?'<p class="small muted">Belum ada tanggung jawab pada periode ini.</p>':`<div class="tm-retail-scroll"><table class="tm-retail-table"><thead><tr><th>Petugas</th><th>Selesai</th><th>Pencapaian</th><th>Bukti</th></tr></thead><tbody>${groups.map((g,i)=>`<tr><td>${isAdmin()?(i+1)+'. ':''}${esc(displayName(g.id))}</td><td>${g.done}/${g.total}</td><td>${Math.round(g.done/g.total*100)}%</td><td>${g.photos}</td></tr>`).join('')}</tbody></table></div><details><summary>Riwayat pekerjaan (${rows.length})</summary>${rows.slice(0,150).map(r=>`<div class="tm-retail-row"><div><strong>${esc(r.title)}</strong><small>${esc(r.work_date)} · ${esc(displayName(r.person))}${r.shift_number?' · Shift '+r.shift_number:''}</small></div><span class="status-pill ${r.done?'done':'todo'}">${r.done?'Selesai':'Belum selesai'}</span></div>`).join('')}${rows.length>150?'<p>Unduh Excel untuk semua baris.</p>':''}</details>`}
+ </section>`;
+}
+async function exportPerformance(){
+ const rows=state.performanceRows||[];
+ if(!rows.length)return;
+ await local.library('xlsx');
+ const book=XLSX.utils.book_new();
+ const summary=[['NIK','Nama','Total','Selesai','Pencapaian (%)','Bukti'],...performanceGroups(rows).map(g=>[getProfile(g.id)?.nik||'',memberName(g.id),g.total,g.done,Math.round(g.done/g.total*100),g.photos])];
+ const detail=[['Tanggal','Shift','NIK','Nama','Jenis','Pekerjaan','Status','Jumlah bukti'],...rows.map(r=>[r.work_date,r.shift_number||'',getProfile(r.person)?.nik||'',memberName(r.person),r.kind,r.title,r.done?'Selesai':'Belum selesai',Number(r.evidence_count)])];
+ XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(summary),'Pencapaian');
+ XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(detail),'Riwayat');
+ downloadRetail(new Blob([XLSX.write(book,{bookType:'xlsx',type:'array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),`TaskMate-Rekap-${state.reportRange}-${localDay()}.xlsx`);
+}
+function downloadRetail(blob,name){
+ const url=URL.createObjectURL(blob),anchor=document.createElement('a');
+ anchor.href=url;anchor.download=name;document.body.append(anchor);anchor.click();anchor.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+async function downloadGallery(id){
+ const rows=id?state.photoReportItems.filter(x=>x.id===id):photoReportFiltered();
+ if(!rows.length)return;
+ if(rows.length>60)throw Error('Persempit filter ke maksimal 60 foto per unduhan.');
+ const download=async row=>{
+  return evidenceBlob(row.bucket,row.path);
+ };
+ if(id){const blob=await download(rows[0]);downloadRetail(blob,rows[0].path.split('/').at(-1));return}
+ await local.library('fflate');
+ const parts={};let total=0;
+ for(const [i,row] of rows.entries()){
+  const blob=await download(row);
+  total+=blob.size;
+  if(total>64*1024*1024)throw Error('Ukuran foto melebihi 64 MB. Persempit filter unduhan.');
+  parts[(i+1)+'-'+row.path.split('/').at(-1)]=new Uint8Array(await blob.arrayBuffer());
+ }
+ downloadRetail(new Blob([fflate.zipSync(parts,{level:0})],{type:'application/zip'}),`TaskMate-Foto-${state.photoReportDate}.zip`);
 }
 
 start().catch(showError);

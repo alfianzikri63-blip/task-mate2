@@ -7,3 +7,4 @@ android/
 .env.*
 *.apk
 .DS_Store
+www/

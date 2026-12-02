@@ -1,11 +1,11 @@
-const CACHE = 'taskmate-v1380';
-const ASSETS = ['./','./index.html','./styles.css','./themes.css','./app.js','./app-update.js','./excel-import.js','./Template_Import_TaskMate_Jadwal_Rak.xlsx','./roster-data.js','./config.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png'];
+const CACHE = 'taskmate-v1391';
+const ASSETS = ['./','./index.html','./styles.css','./themes.css','./app.js','./retail.js','./retail.css','./vendor/supabase.js','./vendor/xlsx.js','./vendor/jspdf.js','./vendor/fflate.js','./app-update.js','./excel-import.js','./Template_Import_TaskMate_Jadwal_Rak.xlsx','./roster-data.js','./config.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('taskmate-')&&k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim()});
 self.addEventListener('fetch',e=>{
  if(e.request.method!=='GET')return;
  const u=new URL(e.request.url);
- if(u.origin!==location.origin)return; // Supabase/API request tidak di-cache.
+ if(u.origin!==location.origin||!ASSETS.some(asset=>new URL(asset,self.registration.scope).pathname===u.pathname))return; // Supabase/API request tidak di-cache.
  e.respondWith(fetch(e.request).then(r=>{if(r.ok&&ASSETS.filter(a=>a!=='./').some(a=>u.pathname.endsWith(a.replace('./','')))){const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy))}return r}).catch(()=>caches.match(e.request,{ignoreSearch:true}).then(r=>r||(e.request.mode==='navigate'?caches.match('./index.html'):Response.error()))));
 });
 

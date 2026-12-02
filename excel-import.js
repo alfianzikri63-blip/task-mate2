@@ -5,6 +5,7 @@
  const normName = v => norm(v).toLocaleUpperCase('id-ID');
  const normHead = v => norm(v).toLowerCase().replace(/[^a-z0-9]+/g,'');
  const headerNames = {
+  nik:['nik','nikpegawai','nikkaryawan','nomorindukkaryawan','idkaryawan'],
   name:['nama','namakaryawan','namalengkap','karyawan','namapetugas','namapic','pic','staff'],
   date:['tanggal','tgl','date','tanggalshift','tanggaljadwal'],
   shift:['kodeshift','shift','jadwal','kodejadwal','jamkerja'],
@@ -43,28 +44,36 @@
   while(all.has(key)){key=`staff-${slug.slice(0,25)}-${counter++}`}
   all.add(key);return key;
  }
- function parseWorkbook(book,existing=[]){
+ function parseWorkbook(book,existing=[],linkedNiks={}){
   if(!book||!Array.isArray(book.SheetNames)||!book.SheetNames.length)throw new Error('Workbook Excel tidak memiliki sheet.');
-  const byName=new Map(),keys=new Set();
+  const byName=new Map(),byKey=new Map(),keys=new Set();
   for(const item of existing){
    const name=normName(item.name);if(!name)continue;
-   if(byName.has(name))throw new Error(`Nama ganda di data tim: ${name}. Periksa sebelum impor.`);
    const p={key:item.key,name:norm(item.name),short:norm(item.short||item.name).slice(0,40),
     racks:Array.isArray(item.racks)?item.racks.slice():[],schedule:{...(item.schedule||{})},
     changedDays:new Set(),racksChanged:false,newEmployee:false};
-   byName.set(name,p);keys.add(p.key);
+   byName.set(name,byName.has(name)?null:p);byKey.set(p.key,p);keys.add(p.key);
   }
   const involved=new Map(),rackSets=new Map();
   let scheduleRows=0,rackRows=0,ignored=0,recognized=0;
-  function getPerson(raw){
-   const name=norm(raw);if(name.length<2||name.length>100)throw new Error(`Nama karyawan tidak valid: ${name.slice(0,45)}`);
-   const n=normName(name);let p=byName.get(n);
-   if(!p){p={key:newKey(name,keys),name,short:name.split(' ')[0].slice(0,40),racks:[],schedule:{},changedDays:new Set(),racksChanged:false,newEmployee:true};byName.set(n,p)}
-   involved.set(n,p);return p;
+  function getPerson(raw,rawNik=''){
+   const name=norm(raw),nik=norm(rawNik);
+   if(name.length<2||name.length>100)throw new Error('Nama karyawan harus 2–100 karakter.');
+   if(nik&&!/^[0-9]{1,30}$/.test(nik))throw new Error('NIK harus berupa angka. Gunakan format teks.');
+   const n=normName(name), key=nik?(linkedNiks[nik]||'nik-'+nik):null;
+   if(!nik&&byName.has(n)&&!byName.get(n))throw new Error(`Nama ${name} ganda. Sertakan kolom NIK.`);
+   let person=key?byKey.get(key):byName.get(n);
+   if(!person){
+    person={key:key||newKey(name,keys),name,short:name.split(' ')[0].slice(0,40),racks:[],schedule:{},changedDays:new Set(),racksChanged:false,newEmployee:true};
+    byName.set(n,byName.has(n)?null:person);byKey.set(person.key,person);keys.add(person.key);
+   }else if(nik&&person.changedDays.size&&normName(person.name)!==n){
+    throw new Error(`NIK ${nik} muncul dengan nama berbeda.`);
+   }
+   involved.set(person.key,person);return person;
   }
   // Baca juga roster matriks kantor: baris header = NAMA, 1, 2, 3, ... 30/31;
   // bulan dan tahun berasal dari judul, misalnya SCHEDULE NOVEMBER 2026.
-  function parseWideSchedule(rows,sName){
+  function parseWideSchedule(rows,formatted){
    const months={JANUARI:1,JANUARY:1,JAN:1,FEBRUARI:2,FEBRUARY:2,FEB:2,MARET:3,MARCH:3,MAR:3,
     APRIL:4,APR:4,MEI:5,MAY:5,JUNI:6,JUNE:6,JUN:6,JULI:7,JULY:7,JUL:7,
     AGUSTUS:8,AUGUST:8,AGU:8,AUG:8,SEPTEMBER:9,SEP:9,OKTOBER:10,OCTOBER:10,OKT:10,OCT:10,
@@ -82,7 +91,7 @@
      dateCols.push({col:j,day:n});expected++;
      if(expected>31)break;
     }
-    if(dateCols.length>=25){hdr={row:ri,name:col,dateCols};break;}
+    if(dateCols.length>=25){hdr={row:ri,name:col,nik:findColumn(row,'nik'),dateCols};break;}
    }
    if(!hdr)return false;
    let read=0;
@@ -100,7 +109,7 @@
      }
     }
     if(entries.length<10)continue;
-    const p=getPerson(name);
+    const p=getPerson(name,formatted[i]?.[hdr.nik]);
     for(const [day,code] of entries){p.schedule[day]=code;p.changedDays.add(day);scheduleRows++}
     read++;
    }
@@ -110,12 +119,13 @@
    const sheet=book.Sheets?.[sName];if(!sheet)continue;
    const sheetRows=globalThis.XLSX?.utils?.sheet_to_json(sheet,{header:1,defval:'',raw:true,blankrows:false});
    if(!Array.isArray(sheetRows)||!sheetRows.length)continue;
+   const formatted=globalThis.XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',raw:false,blankrows:false});
    let header=null;
    for(let i=0;i<Math.min(12,sheetRows.length);i++){
     const row=sheetRows[i]||[], name=findColumn(row,'name'),dt=findColumn(row,'date'),sc=findColumn(row,'shift'),rack=findColumn(row,'rack');
-    if(name>=0&&((dt>=0&&sc>=0)||rack>=0)){header={row:i,name,date:dt,shift:sc,rack};break;}
+    if(name>=0&&((dt>=0&&sc>=0)||rack>=0)){header={row:i,name,nik:findColumn(row,'nik'),date:dt,shift:sc,rack};break;}
    }
-   if(!header){if(parseWideSchedule(sheetRows,sName)){recognized++;continue;}ignored++;continue;}
+   if(!header){if(parseWideSchedule(sheetRows,formatted)){recognized++;continue;}ignored++;continue;}
    recognized++;
    for(let i=header.row+1;i<sheetRows.length;i++){
     const row=sheetRows[i]||[],name=norm(row[header.name]);if(!name)continue;
@@ -126,7 +136,7 @@
     const location=`Sheet "${sName}" baris ${i+1}`;
     try{
      if(hasDate!==hasShift && header.date>=0 && header.shift>=0)throw new Error('Tanggal dan Kode Shift harus sama-sama diisi');
-     const p=getPerson(name);
+     const p=getPerson(name,formatted[i]?.[header.nik]);
      if(hasDate&&hasShift){
       const day=parseDate(row[header.date]),code=shiftCode(row[header.shift]);
       if(p.changedDays.has(day)&&p.schedule[day]!==code)throw new Error(`Jadwal ${p.name} pada ${day} memiliki dua kode berbeda`);
@@ -148,5 +158,32 @@
   return {employees,summary:{employees:employees.length,newEmployees:employees.filter(p=>p.newEmployee).length,
     scheduleRows,rackRows,changedRackStaff:rackSets.size,ignoredSheets:ignored}};
  }
- window.TASKMATE_EXCEL={parseWorkbook,parseDate,shiftCode};
+ function parseEmployees(book){
+  const results=[];
+  const seen=new Set();
+  const named=book.SheetNames.filter(name=>['karyawan','pegawai','employees'].includes(normHead(name)));
+  for(const sheetName of (named.length?named:book.SheetNames)){
+   const sheet=book.Sheets[sheetName];
+   const opts={header:1,defval:'',blankrows:false};
+   const rows=XLSX.utils.sheet_to_json(sheet,{...opts,raw:false});
+   const raw=XLSX.utils.sheet_to_json(sheet,{...opts,raw:true});
+   const start=rows.slice(0,15).findIndex(row=>findColumn(row,'nik')>=0&&findColumn(row,'name')>=0&&findColumn(row,'date')<0&&findColumn(row,'shift')<0&&findColumn(row,'rack')<0);
+   if(start<0)continue;
+   const nikCol=findColumn(rows[start],'nik'),nameCol=findColumn(rows[start],'name');
+   for(let i=start+1;i<rows.length;i++){
+    const nik=norm(rows[i][nikCol]),name=norm(rows[i][nameCol]);
+    if(!nik&&!name)continue;
+    if(!/^[0-9]{1,30}$/.test(nik)||name.length<2||name.length>100||
+       (typeof raw[i][nikCol]==='number'&&String(raw[i][nikCol]).length>15)){
+     throw Error(`Sheet ${sheetName}, baris ${i+1}: periksa NIK dan nama. Simpan NIK sebagai teks.`);
+    }
+    if(seen.has(nik))throw Error(`NIK ${nik} ganda dalam file.`);
+    seen.add(nik);results.push({nik,name});
+    if(results.length>500)throw Error('Maksimal 500 karyawan per impor.');
+   }
+  }
+  if(!results.length)throw Error('Gunakan kolom NIK dan Nama pada Excel.');
+  return results;
+ }
+ window.TASKMATE_EXCEL={parseWorkbook,parseEmployees,parseDate,shiftCode};
 })();

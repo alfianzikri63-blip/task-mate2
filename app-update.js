@@ -8,8 +8,7 @@
   const currentName = String(window.TASKMATE_NATIVE_VERSION_NAME || '');
   if (!Number.isSafeInteger(currentCode) || currentCode <= 0) return;
 
-  const owner = 'alfianwahyu035-boop';
-  const repo = 'Task-new';
+  const [owner,repo]=(window.TASKMATE_RELEASE_REPO||'alfianwahyu035-boop/Task-new').split('/');
   const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/main/apk-update.json`;
   const apiUrl = `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
   const checkIntervalMs = 2 * 60 * 1000;
