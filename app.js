@@ -1383,7 +1383,7 @@ function scheduleManagerPanel(){
  const day=cleanShiftDate(),today=localDay(),canEdit=day>=today;
  const first=IMPORTED.staff[0];
  const options=IMPORTED.staff.map(p=>`<option value="${esc(p.key)}">${esc(p.name)}</option>`).join('');
- const codeOpts=[['P7','Shift 1 · 07.00–17.00'],['S14','Shift 2 · 14.00–23.00'],['M22','Shift 3 · 21.30–07.00'],['O','Libur'],['AO','Libur AO'],['MT','MT'],['C','Cuti']];
+ const codeOpts=[['P7','Shift 1 · 07.00–17.00'],['S14','Shift 2 · 14.00–23.00'],['M22','Shift 3 · 21.30–07.00'],['O','Libur'],['AO','Libur AO'],['MT','MT'],['C','Cuti'],['PB','Perbantuan'],['S22','S22 · jam belum ditentukan']];
  return `<details class="tm-schedule-admin" id="tm-schedule-admin">
  <summary>🗓️ Kelola jadwal impor <span>Admin · edit / hapus</span></summary>
  <div class="tm-schedule-content">
@@ -1418,7 +1418,8 @@ async function editImportedSchedule(staffKey,day,code){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error('Tanggal tidak valid.');
  const initial=person.schedule?.[day]||'Tidak ada';
  if(!confirm(`${person.name} • ${day}\nJadwal sebelumnya: ${initial}\nJadwal baru: ${code||'HAPUS'}\n\nPerbarui data impor dan roster cloud sekaligus?`))return;
- const {data,error}=await state.db.rpc('update_imported_staff_schedule',{p_workspace:state.workspace.id,p_staff_key:staffKey,p_day:day,p_code:code||null});
+ const special=['PB','S22'].includes(code);
+ const {data,error}=special?await state.db.rpc('tm_import_roster',{p_workspace:state.workspace.id,p_staff_key:person.key,p_name:person.name,p_short:person.short,p_month:day.slice(0,7),p_racks:person.racks,p_schedule:{[day]:code},p_days:[day],p_replace_racks:false}):await state.db.rpc('update_imported_staff_schedule',{p_workspace:state.workspace.id,p_staff_key:staffKey,p_day:day,p_code:code||null});
  if(error)throw error;
  await refreshCloud();notify(data?.changed===false?'Jadwal sudah sesuai Cloud':'Jadwal berhasil diperbarui di Cloud dan HP');
 }
@@ -1437,6 +1438,8 @@ function rosterSourcePanel(s=state.shiftNumber){
  <p class="small muted" style="margin-bottom:10px">Sumber: Excel yang diimpor oleh admin. Kode ${CODE_FOR_SHIFT[s]}; Shift 3 dicatat sesuai tanggal mulai 21.30.</p>
  ${fileDay?(planned.length?`<div class="staff-chip-grid">${planned.map(p=>`<div class="staff-source-chip"><strong>${esc(p.name)}</strong><small>${p.racks.length} rak · ${esc(p.schedule[day])}</small><span class="${linkedUid(p)?'linked':'pending'}">${linkedUid(p)?'✓ '+(state.mode==='demo'?'Data demo': 'Akun ditautkan'):'Akun belum ditautkan'}</span></div>`).join('')}</div>`:'<div class="notice info">Tidak ada karyawan dengan kode shift ini pada tanggal terpilih.</div>'):'<div class="notice info">Tidak ada jadwal terimpor untuk tanggal ini. Admin dapat mengimpor Excel bulan baru.</div>'}
  ${state.mode==='cloud'&&planned.length?`<p class="small muted" style="margin-top:10px">${linked.length}/${planned.length} akun ditautkan. Hanya akun yang ditautkan dan sudah diimpor ke roster online yang dapat menerima push.</p>`:''}
+ ${state.mode==='cloud'&&isAdmin()?`<div class="excel-import-box"><strong>📊 Impor Excel Jadwal & Rak</strong><p class="small muted">Unggah jadwal bulanan langsung, termasuk format NIK / Nama / tanggal 1–31. Bisa juga mengimpor rak.</p><div class="excel-import-actions"><label class="shift-upload">📅 Impor Excel Jadwal<input type="file" id="shift-excel-import" accept=".xlsx,.xls,.xlsm" /></label><label class="shift-upload">▥ Impor Excel Nomor Rak<input type="file" id="rack-excel-import" accept=".xlsx,.xls,.xlsm" /></label></div><a class="btn outline sm" href="./Template_Import_TaskMate_Jadwal_Rak.xlsx" download>⬇ Unduh template Excel</a><p class="small muted" style="margin-top:8px">Format jadwal: NIK / Nama / Tanggal / Kode Shift. Format rak: NIK / Nama / Nomor Rak. Format lama tanpa NIK tetap didukung untuk nama yang unik. Data hanya disimpan dalam tim Supabase privat.</p><details><summary>Impor cadangan JSON versi lama</summary><label class="shift-upload">📂 Impor JSON<input id="private-roster-import" type="file" accept="application/json,.json" /></label></details></div>`:''}
+ ${isAdmin()?`<details class="tm-schedule-admin"><summary>Seluruh jadwal tanggal ini · ${IMPORTED.staff.filter(p=>p.schedule?.[day]).length} orang</summary><div class="staff-chip-grid">${IMPORTED.staff.filter(p=>p.schedule?.[day]).map(p=>`<div class="staff-source-chip"><strong>${esc(p.name)}</strong><small>${esc(p.schedule[day])} · ${esc(({P7:'Shift 1',S14:'Shift 2',M22:'Shift 3',O:'Libur',AO:'Libur AO',MT:'Meeting',C:'Cuti',PB:'Perbantuan',S22:'Kode khusus · jam belum ditentukan'})[p.schedule[day]]||'Kode khusus')}</small><span class="${linkedUid(p)?'linked':'pending'}">${linkedUid(p)?'Akun ditautkan':'Akun belum ditautkan'}</span></div>`).join('')}</div></details>`:''}
  ${scheduleManagerPanel()}
  </section>`;
 }
@@ -1445,14 +1448,14 @@ function staffLinkPanel(){
  const pending=IMPORTED.staff.filter(p=>!linkedUid(p));
  const available=state.members.filter(m=>(m.status==='approved'||state.mode==='demo')&&!connected.has(m.user_id));
  return `<section class="panel source-roster-panel"><div class="shift-summary-head"><h3>👤 Hubungkan akun karyawan</h3><span>${IMPORTED.staff.length-pending.length}/${IMPORTED.staff.length} terhubung</span></div>
- ${state.mode==='cloud'&&isAdmin()?`<div class="excel-import-box"><strong>📊 Impor dari Excel</strong><p class="small muted">Gunakan 1 file Excel dengan sheet <b>Jadwal</b> dan <b>Rak</b>, atau unggah masing-masing secara terpisah.</p><div class="excel-import-actions"><label class="shift-upload">📅 Impor Excel Jadwal<input type="file" id="shift-excel-import" accept=".xlsx,.xls,.xlsm" /></label><label class="shift-upload">▥ Impor Excel Nomor Rak<input type="file" id="rack-excel-import" accept=".xlsx,.xls,.xlsm" /></label></div><a class="btn outline sm" href="./Template_Import_TaskMate_Jadwal_Rak.xlsx" download>⬇ Unduh template Excel</a><p class="small muted" style="margin-top:8px">Format jadwal: NIK / Nama / Tanggal / Kode Shift. Format rak: NIK / Nama / Nomor Rak. Format lama tanpa NIK tetap didukung untuk nama yang unik. Data hanya disimpan dalam tim Supabase privat.</p><details><summary>Impor cadangan JSON versi lama</summary><label class="shift-upload">📂 Impor JSON<input id="private-roster-import" type="file" accept="application/json,.json" /></label></details></div>`:''}
+
  <p class="small muted" style="margin:9px 0">Sertakan NIK agar akun dan jadwal tertaut. Periksa identitas sebelum menautkan baris lama yang tidak memuat NIK.</p>
  ${state.staffLinkError?`<div class="notice" style="margin-bottom:10px">⚠ ${esc(state.staffLinkError)} · Jalankan Supabase_Setup.sql di Supabase.</div>`:''}
  ${state.mode==='demo'?'<div class="notice info">Mode demo memakai 12 karyawan contoh dari jadwal. Untuk multi-HP, aktifkan Supabase dan hubungkan akun anggota tim.</div>':''}
  ${state.mode==='cloud'&&isAdmin()&&!state.staffLinkError?`${pending.length&&available.length?`<form id="staff-link-form" class="shift-roster-form"><label>Nama dalam file Excel</label><select class="field" name="staff_key" required>${pending.map(p=>`<option value="${esc(p.key)}">${esc(p.name)}</option>`).join('')}</select><label>Akun yang sudah bergabung ke tim</label><select class="field" name="user_id" required>${available.map(m=>`<option value="${esc(m.user_id)}">${esc(memberName(m.user_id))}</option>`).join('')}</select><button class="btn primary block" type="submit">🔗 Hubungkan & impor jadwal/rak</button></form>`:'<p class="small muted">Tidak ada baris jadwal lama yang siap ditautkan. Kelola akun di menu Karyawan.</p>'}
  ${state.staffLinks.length?`<button class="btn outline block" data-action="v4-sync-import" style="margin-top:9px">↻ Cocokkan roster online dengan jadwal Cloud</button>`:''}`:''}
  ${state.staffLinks.length?`<div class="staff-link-list">${state.staffLinks.map(l=>{const p=IMPORTED.staff.find(x=>x.key===l.staff_key);return p?`<div><b>${esc(p.name)}</b><small>${esc(memberName(l.user_id))} · ${p.racks.length} rak</small></div>`:''}).join('')}</div>`:''}
- <p class="small muted" style="margin-top:10px">P7: 07.00–17.00 • S14: 14.00–23.00 • M22: 21.30–07.00. Kode O/AO/MT/C tidak dikirim pengingat shift.</p></section>`;
+ <p class="small muted" style="margin-top:10px">P7: 07.00–17.00 • S14: 14.00–23.00 • M22: 21.30–07.00. Kode O/AO/MT/C/PB/S22 tidak dijadwalkan pengingat shift; S22 menunggu konfirmasi jam kerja.</p></section>`;
 }
 async function importExcelStaff(file){
  if(state.mode!=='cloud'||!isAdmin()||!state.workspace)throw new Error('Hanya admin tim yang boleh impor Excel.');
@@ -1476,6 +1479,9 @@ async function importExcelStaff(file){
  await refreshCloud();
  if(failed.length)throw Error(`${linked} akun tersinkron. ${failed.length} gagal. ${failed[0]}`);
  notify(`Impor selesai. ${sum.scheduleRows} jadwal, ${sum.rackRows} rak, ${linked} akun tersinkron.`);
+ const existingNiks=new Set(state.profiles.map(p=>p.nik));
+ const newAccounts=parsed.employees.filter(p=>p.nik&&!existingNiks.has(p.nik)).map(p=>({nik:p.nik,name:p.name}));
+ if(newAccounts.length&&confirm(`Jadwal berhasil disimpan. Buat ${newAccounts.length} akun karyawan yang belum terdaftar dari file ini? Password awal akan dibuat otomatis. Pilih Batal jika hanya ingin menyimpan jadwal.`))await createEmployees(newAccounts);
 }
 async function importPrivateRoster(file){
  if(state.mode!=='cloud'||!isAdmin())throw new Error('Hanya admin yang sudah login dapat mengimpor jadwal.');
@@ -1487,7 +1493,7 @@ async function importPrivateRoster(file){
   if(!/^staff-[a-zA-Z0-9-]{1,30}$/.test(p.key)||seen.has(p.key)||typeof p.name!=='string'||!p.name.trim()||!Array.isArray(p.racks)||typeof p.schedule!=='object'||!p.schedule||Array.isArray(p.schedule))throw new Error('Ada data karyawan yang tidak valid.');
   seen.add(p.key);
   const schedule={};for(const [day,code] of Object.entries(p.schedule)){
-   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!['P7','S14','M22','O','AO','MT','C'].includes(code))throw new Error('Kode shift atau tanggal tidak sesuai.');schedule[day]=code;
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!['P7','S14','M22','O','AO','MT','C','PB','S22'].includes(code))throw new Error('Kode shift atau tanggal tidak sesuai.');schedule[day]=code;
   }
   rows.push({workspace_id:state.workspace.id,staff_key:p.key,full_name:p.name.slice(0,100),short_name:String(p.short||p.name).slice(0,40),month:doc.month,racks:p.racks.map(x=>String(x).slice(0,100)),schedule});
  }
@@ -1513,10 +1519,12 @@ async function syncImported(){
   const r=await state.db.from('shift_roster').select('work_date').eq('workspace_id',state.workspace.id).eq('user_id',link.user_id).gte('work_date',localDay());
   if(r.error)throw r.error;for(const x of r.data||[])days.add(x.work_date);
   for(const day of [...days].sort()){
-   const {data,error}=await state.db.rpc('update_imported_staff_schedule',{
-    p_workspace:state.workspace.id,p_staff_key:staff.key,p_day:day,p_code:staff.schedule?.[day]||null
+   const code=staff.schedule?.[day]||null;
+   const special=['PB','S22'].includes(code);
+   const {data,error}=special?await state.db.rpc('tm_import_roster',{p_workspace:state.workspace.id,p_staff_key:staff.key,p_name:staff.name,p_short:staff.short,p_month:day.slice(0,7),p_racks:staff.racks,p_schedule:{[day]:code},p_days:[day],p_replace_racks:false}):await state.db.rpc('update_imported_staff_schedule',{
+    p_workspace:state.workspace.id,p_staff_key:staff.key,p_day:day,p_code:code
    });if(error)throw new Error(`${staff.name} • ${day}: ${error.message}`);
-   if(data?.changed)updated++;
+   if(special||data?.changed)updated++;
   }
  }
  await refreshCloud();notify(`Cloud tersinkron · ${updated} perubahan roster diterapkan`);
@@ -2135,8 +2143,10 @@ async function employeeImport(file){
  if(!/\.(xlsx|xls)$/i.test(file.name)||file.size>3*1024*1024)throw Error('Pilih Excel .xlsx atau .xls hingga 3 MB.');
  await local.library('xlsx');
  const book=XLSX.read(await file.arrayBuffer(),{type:'array'});
- const rows=window.TASKMATE_EXCEL.parseEmployees(book);
- if(confirm(`Buat akun untuk ${rows.length} karyawan dari Excel?`))await createEmployees(rows);
+ const parsed=window.TASKMATE_EXCEL.parseEmployees(book),known=new Set(state.profiles.map(p=>p.nik));
+ const rows=parsed.filter(p=>!known.has(p.nik));
+ if(!rows.length){notify('Semua NIK pada file sudah terdaftar.');return;}
+ if(confirm(`Buat akun untuk ${rows.length} karyawan baru dari Excel? ${parsed.length-rows.length} akun yang sudah terdaftar dilewati.`))await createEmployees(rows);
 }
 function employeeList(){
  const q=(state.employeeQuery||'').toLocaleLowerCase('id');

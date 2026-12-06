@@ -1,0 +1,10 @@
+TaskMate 1.39.3 (139003) - Excel roster fix
+Baseline: TM1392.zip. No database or Edge Function changes.
+- Monthly matrix parser retains PB (Perbantuan) and S22. S22 has no confirmed work hours: shown as a special code, not auto-assigned to shifts or reminders. PB also remains outside the 3 regular shifts.
+- Invalid codes produce a row/person/date error instead of dropping an entire employee.
+- NIK-based imports update the roster display name without changing the Auth profile/role.
+- Schedule import moved into the upper Shift panel. Daily all-staff view includes off and special codes.
+- Optional explicit confirmation to create missing accounts from the imported schedule. Existing NIKs skipped. Employee import also supports monthly matrix.
+- Special-code edits/sync use existing tm_import_roster RPC; no new SQL required. Existing roster history protections remain in database.
+Tests: actual 2026NEW.xlsx parsed locally: 12 employees, 372 dates, Dec 6 shift 1/2/3 = 3/4/2, 3 nonregular. Syntax and Android web asset prep successful. Signed APK build and live Supabase integration not tested.
+Upload TM1393.zip to repo root and specify it in existing workflow. Re-import original Excel after installing APK.

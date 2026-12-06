@@ -1,4 +1,4 @@
-const CACHE = 'taskmate-v1392';
+const CACHE = 'taskmate-v1393';
 const ASSETS = ['./','./index.html','./styles.css','./themes.css','./app.js','./retail.js','./retail.css','./vendor/supabase.js','./vendor/xlsx.js','./vendor/jspdf.js','./vendor/fflate.js','./app-update.js','./excel-import.js','./Template_Import_TaskMate_Jadwal_Rak.xlsx','./roster-data.js','./config.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('taskmate-')&&k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim()});

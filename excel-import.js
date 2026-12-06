@@ -33,8 +33,8 @@
  function shiftCode(value){
   const code=norm(value).toUpperCase().replace(/\s+/g,' ');
   const aliases={'SHIFT 1':'P7','SHIFT1':'P7','1':'P7','P7':'P7','SHIFT 2':'S14','SHIFT2':'S14','2':'S14','S14':'S14','SHIFT 3':'M22','SHIFT3':'M22','3':'M22','M22':'M22',
-  'O':'O','OFF':'O','LIBUR':'O','AO':'AO','MT':'MT','C':'C','CUTI':'C'};
-  if(!Object.prototype.hasOwnProperty.call(aliases,code))throw new Error(`Kode shift "${code.slice(0,24)}" tidak dikenal. Gunakan P7/S14/M22/O/AO/MT/C.`);
+  'O':'O','OFF':'O','LIBUR':'O','AO':'AO','MT':'MT','C':'C','CUTI':'C','PB':'PB','PERBANTUAN':'PB','S22':'S22'};
+  if(!Object.prototype.hasOwnProperty.call(aliases,code))throw new Error(`Kode shift "${code.slice(0,24)}" tidak dikenal. Gunakan P7/S14/M22/O/AO/MT/C/PB/S22.`);
   return aliases[code];
  }
  function newKey(name,all){
@@ -69,6 +69,12 @@
    }else if(nik&&person.changedDays.size&&normName(person.name)!==n){
     throw new Error(`NIK ${nik} muncul dengan nama berbeda.`);
    }
+   if(nik){
+    if(person.nik&&person.nik!==nik)throw Error('Identitas NIK tidak cocok.');
+    person.nik=nik;
+    // Nama roster mengikuti Excel, tidak mengubah akun Auth atau role.
+    person.name=name;person.short=name.split(' ')[0].slice(0,40);
+   }
    involved.set(person.key,person);return person;
   }
   // Baca juga roster matriks kantor: baris header = NAMA, 1, 2, 3, ... 30/31;
@@ -96,7 +102,8 @@
    if(!hdr)return false;
    let read=0;
    for(let i=hdr.row+1;i<rows.length;i++){
-    const row=rows[i]||[],name=norm(row[hdr.name]);if(!name)continue;
+    const row=rows[i]||[],name=norm(row[hdr.name]),nik=norm(formatted[i]?.[hdr.nik]);if(!name)continue;
+    if(hdr.nik>=0&&!nik)throw Error(`Baris ${i+1}: ${name} tidak memiliki NIK.`);
     const entries=[];
     for(const dc of hdr.dateCols){
      const code=norm(row[dc.col]);if(!code)continue;
@@ -104,13 +111,12 @@
      const d=new Date(Date.UTC(y,m-1,day));if(d.getUTCMonth()+1!==m)continue;
      const iso=`${year}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
      try{entries.push([iso,shiftCode(code)]);}catch(e){
-      // Abaikan baris yang jelas bukan karyawan operasional berdasarkan kode shift.
-      entries.length=0;break;
+      throw Error(`Baris ${i+1}, ${name}, ${iso}: ${e.message}`);
      }
     }
-    if(entries.length<10)continue;
-    const p=getPerson(name,formatted[i]?.[hdr.nik]);
-    for(const [day,code] of entries){p.schedule[day]=code;p.changedDays.add(day);scheduleRows++}
+    if(!entries.length)continue;
+    const p=getPerson(name,nik);
+    for(const [day,code] of entries){if(p.changedDays.has(day)&&p.schedule[day]!==code)throw Error(`Jadwal ${name} pada ${day} memiliki dua kode berbeda`);p.schedule[day]=code;p.changedDays.add(day);scheduleRows++}
     read++;
    }
    return read>0;
@@ -161,6 +167,9 @@
  function parseEmployees(book){
   const results=[];
   const seen=new Set();
+  const matrix=book.SheetNames.some(n=>XLSX.utils.sheet_to_json(book.Sheets[n],{header:1,defval:'',raw:true,blankrows:false}).slice(0,15).some(r=>{const c=findColumn(r,'name');return c>=0&&findColumn(r,'nik')>=0&&Number(r[c+1])===1&&Number(r[c+2])===2&&Number(r[c+3])===3}));
+  if(matrix){const rows=parseWorkbook(book).employees.map(p=>({nik:p.nik,name:p.name}));if(rows.some(p=>!p.nik))throw Error('NIK wajib tersedia untuk membuat akun.');return rows;}
+
   const named=book.SheetNames.filter(name=>['karyawan','pegawai','employees'].includes(normHead(name)));
   for(const sheetName of (named.length?named:book.SheetNames)){
    const sheet=book.Sheets[sheetName];
