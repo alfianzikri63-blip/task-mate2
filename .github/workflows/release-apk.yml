@@ -1,6 +1,11 @@
 name: Release Signed TaskMate APK
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'TM*.zip'
   workflow_dispatch:
 
 permissions:
