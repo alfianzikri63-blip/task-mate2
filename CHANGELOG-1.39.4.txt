@@ -1,0 +1,12 @@
+TASKMATE 1.39.4 — PRO UI & NAVIGATION
+Baseline: TM1393.zip
+Version code: 139004
+
+- Dashboard Admin/Karyawan lebih ringkas: pencapaian, empat KPI dalam satu panel, progres shift dalam daftar, aktivitas dan pekerjaan tertunda yang dapat dibuka.
+- Filter tanggal, shift dan karyawan tetap memakai handler lama.
+- Navigasi bawah enam menu Admin / lima menu Karyawan: ukuran ikon dan label seragam, safe area, penanda tab aktif.
+- Toolbar Shift dua baris pada HP: tanggal, sebelumnya/berikutnya, Hari ini, Sinkronkan, Rekap Shift. Aksi lama dipertahankan.
+- Sekali per akun/perangkat pada versi ini, pilihan tema dimigrasikan ke TaskMate Pro Terang atau Gelap sesuai kategori tema lama; bentuk kartu halus. Semua pilihan tema sebelumnya tetap dapat dipilih melalui Setelan.
+- Tidak mengubah sistem login, API, parser Excel, database, akun, password, Edge Functions, package ID atau workflow.
+
+Pengujian lokal: sintaks JavaScript, prepare-web, render dashboard Admin/Karyawan dan halaman Shift dengan data simulasi di Chromium pada 320, 390, 430, 1000 px. Tidak ada overflow horizontal pada skenario tersebut. Build signed APK dan koneksi Supabase nyata belum diuji.
