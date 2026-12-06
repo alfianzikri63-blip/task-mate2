@@ -2,12 +2,6 @@ name: Release Signed TaskMate APK
 
 on:
   workflow_dispatch:
-    inputs:
-      source_zip:
-        description: Source ZIP at repository root (blank uses current source)
-        required: false
-        default: TM1390.zip
-        type: string
 
 permissions:
   contents: write
@@ -28,10 +22,77 @@ jobs:
           ref: main
           persist-credentials: true
 
-      - name: Import source ZIP
-        env:
-          SOURCE_ZIP: ${{ inputs.source_zip }}
-        run: python3 .github/scripts/import-taskmate.py
+      - name: Detect and import newest TaskMate ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, re, shutil, stat, tempfile, zipfile
+
+          root = pathlib.Path.cwd()
+          candidates = []
+          for p in root.glob('TM*.zip'):
+              # TM1393.zip = 1.39.3; TM13910.zip = 1.39.10.
+              m = re.fullmatch(r'TM([0-9])([0-9]{2})([0-9]+)\.zip', p.name)
+              if m and p.is_file():
+                  version = tuple(map(int, m.groups()))
+                  if version[2] < 1000:
+                      candidates.append((version, p))
+          if not candidates:
+              raise SystemExit('ERROR: Upload a TaskMate source ZIP (e.g. TM1393.zip) to repository root.')
+          candidates.sort(key=lambda pair: pair[0], reverse=True)
+          version_tuple, archive = candidates[0]
+          if len(candidates) > 1 and candidates[1][0] == version_tuple:
+              raise SystemExit('ERROR: Multiple ZIPs have the same highest version.')
+          version = '.'.join(map(str, version_tuple))
+          current = root / 'package.json'
+          if current.is_file():
+              current_version = json.loads(current.read_text())['version']
+              if tuple(map(int, current_version.split('.'))) > version_tuple:
+                  raise SystemExit(f'ERROR: Selected {archive.name} is older than current source {current_version}.')
+          print(f'Automatically selected {archive.name} -> {version}', flush=True)
+
+          with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as tmp:
+              dest = pathlib.Path(tmp)
+              if sum(i.file_size for i in z.infolist()) > 200_000_000:
+                  raise SystemExit('ERROR: Archive too large')
+              seen = set()
+              for i in z.infolist():
+                  path = pathlib.PurePosixPath(i.filename)
+                  if path.is_absolute() or '..' in path.parts or '\\' in i.filename or stat.S_ISLNK(i.external_attr >> 16):
+                      raise SystemExit('ERROR: Unsafe ZIP path')
+                  if not path.parts:
+                      continue
+                  if any(x.lower().endswith(('.jks', '.keystore', '.p12', '.apk', '.zip')) or x.lower().startswith('.env') for x in path.parts):
+                      raise SystemExit('ERROR: Private/generated file or nested ZIP in source archive')
+                  if path.parts[0] in ('.git', '.github', 'android', 'node_modules', 'www', 'apk-update.json'):
+                      continue
+                  if path in seen:
+                      raise SystemExit('ERROR: Duplicate archive path')
+                  seen.add(path)
+                  z.extract(i, dest)
+              for required in ('package.json', 'version.json', 'app.js', 'index.html', 'sw.js', 'capacitor.config.json', 'scripts/prepare-web.mjs', 'scripts/patch-native.mjs'):
+                  if not (dest / required).is_file():
+                      raise SystemExit('ERROR: Missing ' + required)
+              config = json.loads((dest / 'capacitor.config.json').read_text())
+              if config.get('appId') != 'com.taskmate.reminder':
+                  raise SystemExit('ERROR: Unexpected Android package ID')
+              for filename in ('package.json', 'version.json', 'package-lock.json'):
+                  p = dest / filename
+                  if not p.is_file():
+                      continue
+                  data = json.loads(p.read_text())
+                  data['version'] = version
+                  if filename == 'package-lock.json' and '' in data.get('packages', {}):
+                      data['packages']['']['version'] = version
+                  p.write_text(json.dumps(data, indent=2) + '\n')
+              p = dest / 'index.html'
+              p.write_text(re.sub(r'v=\d+\.\d+(?:\.\d+)?', 'v=' + version, p.read_text()))
+              p = dest / 'sw.js'
+              p.write_text(re.sub(r'taskmate-v[0-9]+', 'taskmate-v' + archive.stem[2:], p.read_text()))
+              shutil.copytree(dest, root, dirs_exist_ok=True)
+          print(f'Imported {archive.name} successfully.')
+          PY
 
       - name: Java 21
         uses: actions/setup-java@v4
